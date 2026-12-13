@@ -13,15 +13,27 @@ Come funziona (tutto in locale, sulla CPU, senza modelli da scaricare):
   2. candidati: tutte le coppie con distanza di Hamming <= --soglia-hash. Qui finiscono
      anche le foto a raffica (scatti diversi a pochi secondi di distanza).
   3. verifica: le due immagini vengono ridotte a 128x128 e si confrontano i loro contorni
-     (correlazione del gradiente). Una copia ridimensionata o ricompressa dà >= 0,98; in uno
+     (correlazione del gradiente). Una copia ridimensionata o ricompressa dà quasi 1; in uno
      scatto diverso il soggetto si muove e il valore scende (raffiche: di solito < 0,95).
-  4. gruppi: le coppie confermate vengono unite in gruppi. In ogni gruppo si tiene la copia
-     con più pixel; a parità, quella fuori da a/, poi il file più grande. Ogni altra copia
-     viene confrontata di nuovo con quella da tenere, così le catene A~B~C non uniscono
-     foto diverse. Le copie ricevono in `files.simile_a` il percorso della copia da tenere.
+     La soglia 0,995 è prudente: segna solo le copie sicure e lascia fuori qualche copia
+     TIF/JPG ritoccata (0,98-0,99).
+     Raffiche quasi identiche (col cavalletto, a un secondo di distanza) superano anche 0,995.
+     Le riconosce dal nome: se le due immagini hanno la stessa risoluzione ed entrambe hanno
+     il nome originale della fotocamera (IMG_0818, DSC_3354, 20210813_162207, ...) ma diverso,
+     sono due scatti e non vengono segnate. Una copia rinominata (pola.jpg, File_012.jpg,
+     DSC_3596_1.jpg) resta invece una copia.
+  4. gruppi: le coppie confermate vengono unite in gruppi. In ogni gruppo la copia migliore
+     è quella con più pixel; a parità, quella fuori da a/, poi il file più grande. Ogni altra
+     copia viene confrontata di nuovo con la migliore, così le catene A~B~C non uniscono
+     foto diverse.
+
+Colonne scritte in `files` (ricalcolate a ogni esecuzione sulle immagini considerate):
+  duplicato_contenuto - per tutte le immagini di un gruppo, compresa la migliore: il percorso
+                        (dir/file) della copia migliore. È la chiave del gruppo.
+  duplicato_migliore  - 1 sulla copia migliore, 0 sulle altre del gruppo, NULL fuori dai gruppi.
 
 Non riconosce ritagli, rotazioni o foto ritoccate pesantemente: cerca le stesse immagini.
-Raffiche quasi identiche fatte col cavalletto possono comunque passare la verifica.
+Con --soglia-pixel 0.98 trova più copie TIF/JPG, ma con qualche rischio in più.
 
 Lo script NON sposta né cancella file: scrive solo il DB e il report
 out/simili_<data_ora>.tsv, da controllare a mano.
@@ -36,6 +48,7 @@ import csv
 import multiprocessing as mp
 import os
 import random
+import re
 import shutil
 import signal
 import sqlite3
@@ -61,7 +74,7 @@ ImageFile.LOAD_TRUNCATED_IMAGES = True
 LATO_DECODIFICA = 512    # i JPEG vengono decodificati già ridotti (draft): molto più veloce
 LATO_VERIFICA = 128      # lato delle immagini confrontate nella verifica
 SOGLIA_HASH = 10         # bit diversi su 64 per i candidati: le copie stanno di solito tra 0 e 4
-SOGLIA_PIXEL = 0.98      # correlazione dei contorni: copie >= 0,984 nel test, raffiche quasi sempre < 0,95
+SOGLIA_PIXEL = 0.995     # correlazione dei contorni: copie 0,984-1 nel test, raffiche fino a 0,990
 BLOCCO = 500             # righe per blocco nel confronto degli hash (memoria ~ BLOCCO x immagini x 9 byte)
 
 SCHEMA = """
@@ -94,7 +107,8 @@ def parse_args():
     p.add_argument("--processi", type=int, default=max(1, (os.cpu_count() or 2) - 2),
                    help="processi di lavoro (default: %(default)s)")
     p.add_argument("--dry-run", action="store_true",
-                   help="salva le impronte ma non scrive files.simile_a (il report viene scritto)")
+                   help="salva le impronte ma non scrive duplicato_contenuto/duplicato_migliore "
+                        "(il report viene scritto)")
     p.add_argument("--no-backup", action="store_true", help="non copia il DB prima di modificarlo")
     return p.parse_args()
 
@@ -166,6 +180,26 @@ def coppie_candidate(hash_, soglia):
     return risultato
 
 
+# Nome originale della fotocamera o del telefono (senza estensione né suffissi di copia)
+NOME_FOTOCAMERA = re.compile(
+    r"(img|dsc|dscf|dscn|pict|imag|p|gopr|dji|mvimg|pxl|cimg|sam)[_-]?\d{3,}"
+    r"|(img_|pxl_|mvimg_|vid_)?\d{8}[_.-]\d{6}(\d{3})?", re.IGNORECASE)
+SUFFISSO_COPIA = re.compile(r"([ _-]?\(\d+\)|_\d|[ _-](copy|copia)( \d+)?)+$", re.IGNORECASE)
+
+
+def nome_base(f):
+    return SUFFISSO_COPIA.sub("", os.path.splitext(f)[0]).lower()
+
+
+def scatti_diversi(k1, k2, info):
+    """True se le due immagini sembrano due scatti distinti della stessa fotocamera:
+    stessa risoluzione, entrambi i nomi originali della fotocamera, ma diversi."""
+    if info[k1][:2] != info[k2][:2]:
+        return False
+    n1, n2 = nome_base(k1[1]), nome_base(k2[1])
+    return n1 != n2 and bool(NOME_FOTOCAMERA.fullmatch(n1)) and bool(NOME_FOTOCAMERA.fullmatch(n2))
+
+
 def chiave_tenere(k, info):
     """Più grande = copia da tenere: più pixel, poi fuori da a/, poi file più grande."""
     d, _ = k
@@ -211,10 +245,12 @@ def main():
 
     con = sqlite3.connect(a.db, timeout=120)  # attende se un altro script sta scrivendo
     con.executescript(SCHEMA)
-    if "simile_a" not in {r[1] for r in con.execute("PRAGMA table_info(files)")}:
-        con.execute("ALTER TABLE files ADD COLUMN simile_a TEXT")
-        con.commit()
-        print("Aggiunta la colonna files.simile_a")
+    colonne = {r[1] for r in con.execute("PRAGMA table_info(files)")}
+    for nome, tipo in (("duplicato_contenuto", "TEXT"), ("duplicato_migliore", "INTEGER")):
+        if nome not in colonne:
+            con.execute(f"ALTER TABLE files ADD COLUMN {nome} {tipo}")
+            con.commit()
+            print(f"Aggiunta la colonna files.{nome}")
     with con:  # impronte di file non più presenti, nel cestino o cambiati
         n = con.execute("""DELETE FROM impronte WHERE NOT EXISTS (
             SELECT 1 FROM files f WHERE f.dir = impronte.dir AND f.file = impronte.file
@@ -285,9 +321,10 @@ def main():
     def somiglianza(i, j):
         return float(mappa[i] @ mappa[j]) if i in mappa and j in mappa else -1.0
 
-    confermate = [(i, j) for i, j, _ in coppie if somiglianza(i, j) >= a.soglia_pixel]
-    print(f"Coppie confermate (contorni >= {a.soglia_pixel}): {len(confermate)}, "
-          f"scartate (scatti diversi): {len(coppie) - len(confermate)}")
+    simili = [(i, j) for i, j, _ in coppie if somiglianza(i, j) >= a.soglia_pixel]
+    confermate = [(i, j) for i, j in simili if not scatti_diversi(chiavi[i], chiavi[j], info)]
+    print(f"Coppie confermate: {len(confermate)}; scartate: {len(coppie) - len(simili)} con contorni "
+          f"< {a.soglia_pixel}, {len(simili) - len(confermate)} raffiche (nomi da fotocamera diversi)")
 
     # 4. gruppi (union-find) e copia da tenere
     padre = {}
@@ -309,7 +346,8 @@ def main():
     for membri in gruppi.values():
         tieni = max(membri, key=lambda m: chiave_tenere(chiavi[m], info))
         copie = [(m, somiglianza(tieni, m)) for m in membri if m != tieni]
-        copie = [(m, s) for m, s in copie if s >= a.soglia_pixel]  # niente catene A~B~C
+        copie = [(m, s) for m, s in copie  # di nuovo contro la migliore: niente catene A~B~C
+                 if s >= a.soglia_pixel and not scatti_diversi(chiavi[tieni], chiavi[m], info)]
         if copie:
             risultati.append((tieni, sorted(copie, key=lambda c: -c[1])))
     risultati.sort(key=lambda r: (-len(r[1]), chiavi[r[0]]))
@@ -325,7 +363,8 @@ def main():
                     "dist_phash", "somiglianza", "date_str", "contenuto"])
         for n, (tieni, copie) in enumerate(risultati, 1):
             kt = chiavi[tieni]
-            w.writerow([n, "tieni", "", f"{kt[0]}/{kt[1]}", *info[kt], "", "", dati[kt][2] or "", dati[kt][3] or ""])
+            w.writerow([n, "migliore", "", f"{kt[0]}/{kt[1]}", *info[kt], "", "", dati[kt][2] or "", dati[kt][3] or ""])
+            aggiornamenti.append((f"{kt[0]}/{kt[1]}", 1, *kt))
             for m, s in copie:
                 k = chiavi[m]
                 if dati[k][1] and dati[k][1] == dati[kt][1]:
@@ -338,20 +377,22 @@ def main():
                 dist = bin((hash_di[k] ^ hash_di[kt]) & (2 ** 64 - 1)).count("1")
                 w.writerow([n, "copia", tipo, f"{k[0]}/{k[1]}", *info[k], dist, f"{s:.3f}",
                             dati[k][2] or "", dati[k][3] or ""])
-                aggiornamenti.append((f"{kt[0]}/{kt[1]}", *k))
+                aggiornamenti.append((f"{kt[0]}/{kt[1]}", 0, *k))
 
     if not a.dry_run:
         with con:  # i gruppi si ricalcolano a ogni esecuzione, sulle immagini considerate
-            con.executemany("UPDATE files SET simile_a = NULL WHERE dir = ? AND file = ?", list(dati))
-            con.executemany("UPDATE files SET simile_a = ? WHERE dir = ? AND file = ?", aggiornamenti)
+            con.executemany("UPDATE files SET duplicato_contenuto = NULL, duplicato_migliore = NULL "
+                            "WHERE dir = ? AND file = ?", list(dati))
+            con.executemany("UPDATE files SET duplicato_contenuto = ?, duplicato_migliore = ? "
+                            "WHERE dir = ? AND file = ?", aggiornamenti)
     con.close()
 
-    print(f"\nGruppi: {len(risultati)}, copie: {len(aggiornamenti)}")
+    print(f"\nGruppi: {len(risultati)}, copie oltre alla migliore: {len(aggiornamenti) - len(risultati)}")
     for tipo, n in stat.items():
         print(f"  {tipo:20} {n}")
     print(f"Report: {report}")
     if a.dry_run:
-        print("(dry-run: files.simile_a non modificata)")
+        print("(dry-run: duplicato_contenuto e duplicato_migliore non modificate)")
     print(f"Tempo totale: {durata(time.time() - t0)}")
 
 

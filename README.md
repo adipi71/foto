@@ -463,8 +463,8 @@ GROUP BY dir, file HAVING COUNT(DISTINCT gruppo) = 2;
 ## Immagini simili: `scripts/trova_simili.py`
 
 Trova la stessa immagine salvata in file diversi: a risoluzioni diverse, ricompressa,
-senza EXIF, TIF e JPG dello stesso scatto, copie inviate con WhatsApp. Il controllo con
-md5 di `aggiorna_db.py` trova solo le copie identiche byte per byte.
+senza EXIF, TIF e JPG dello stesso scatto, copie rinominate, inoltri WhatsApp. Il
+controllo con md5 di `aggiorna_db.py` trova solo le copie identiche byte per byte.
 
 Non serve nessun modello: usa solo Pillow, NumPy e OpenCV del `.venv`.
 
@@ -475,39 +475,57 @@ Non serve nessun modello: usa solo Pillow, NumPy e OpenCV del `.venv`.
    impronte già calcolate non vengono rifatte.
 2. **Candidati:** coppie con pHash che differiscono al massimo di 10 bit su 64. Qui
    finiscono anche le foto a raffica.
-3. **Verifica:** confronta i contorni delle due immagini ridotte a 128×128 pixel. Una copia
-   dà almeno 0,98; in uno scatto diverso il soggetto si muove e il valore scende.
-4. **Gruppi:** in ogni gruppo tiene la copia con più pixel (a parità: quella fuori da `a/`,
-   poi il file più grande) e scrive il suo percorso in `files.simile_a` delle altre.
+3. **Verifica sui pixel:** confronta i contorni delle due immagini ridotte a 128×128.
+   Serve almeno 0,995: una copia dà quasi 1, uno scatto diverso di solito meno di 0,95.
+4. **Raffiche:** due scatti fatti col cavalletto o a un secondo di distanza possono
+   superare anche 0,995. Se le due immagini hanno la stessa risoluzione e **entrambe** il
+   nome originale della fotocamera, ma diverso (`IMG_0818`/`IMG_0820`,
+   `20210813_162207`/`20210813_162208`), sono due scatti e non vengono segnate.
+   Una copia rinominata (`pola.jpg`, `File_012.jpg`, `DSC_3596_1.jpg`) resta una copia.
+5. **Gruppi:** in ogni gruppo la copia migliore è quella con più pixel (a parità: quella
+   fuori da `a/`, poi il file più grande). Ogni copia viene confrontata di nuovo con la
+   migliore, così le catene A~B~C non uniscono foto diverse.
 
-Non sposta né cancella file: il report `out/simili_<data_ora>.tsv` va controllato a mano.
+Scrive in `files` le colonne `duplicato_contenuto` e `duplicato_migliore` (vedi il
+dizionario dati) e il report `out/simili_<data_ora>.tsv`. Non sposta né cancella file.
 
 ### Uso
 
 ```bash
 cd /ws/adp/foto
-# prova su 3000 foto con persone, senza scrivere files.simile_a
+# prova su 3000 foto con persone, senza scrivere nel DB le colonne dei duplicati
 scripts/.venv/bin/python scripts/trova_simili.py --contenuto una_persona,piu_persone --campione 3000 --dry-run
-# tutte le immagini (~170 immagini/s per le impronte: pochi minuti)
+# tutte le immagini: ~3 minuti per le impronte la prima volta, ~1,5 minuti per la verifica
 scripts/.venv/bin/python scripts/trova_simili.py
 ```
 
-Opzioni utili: `--soglia-hash` (default 10), `--soglia-pixel` (default 0.98),
-`--processi`, `--no-backup`.
+Opzioni utili: `--soglia-hash` (default 10), `--soglia-pixel` (default 0.995; 0.98 trova
+qualche copia TIF/JPG ritoccata in più, con più rischio), `--processi`, `--no-backup`.
+
+Risultato del 13/12/2026 su 35.603 immagini: 1.206 gruppi, 1.380 copie oltre alla
+migliore (805 a risoluzione diversa, 575 alla stessa risoluzione), circa 2,1 GB.
+Le cartelle con più copie sono `2022/2022whatsapp/Media/WhatsApp Images/Sent` e `2008/09/04`.
 
 ### Esempi di query
 
 ```sql
--- copie da valutare, con la copia da tenere
-SELECT dir || '/' || file AS copia, simile_a AS tieni FROM files
-WHERE simile_a IS NOT NULL ORDER BY simile_a;
+-- copie da valutare, ciascuna con la copia migliore del suo gruppo
+SELECT dir || '/' || file AS copia, duplicato_contenuto AS migliore
+FROM files WHERE duplicato_migliore = 0 ORDER BY duplicato_contenuto;
+
+-- spazio occupato dalle copie, per cartella
+SELECT dir, COUNT(*) AS copie, ROUND(SUM(size) / 1e6) AS mb
+FROM files WHERE duplicato_migliore = 0 GROUP BY dir ORDER BY mb DESC;
 ```
 
 ### Limiti noti
 
-- **Raffiche col cavalletto:** due scatti quasi identici (cambia solo un braccio) possono
-  superare la verifica. Nel test su 3000 foto è successo una volta su 37 copie.
 - **Ritagli, rotazioni, ritocchi pesanti:** non vengono riconosciuti come la stessa immagine.
+- **Ritocchi leggeri:** una versione in bianco e nero della stessa foto può risultare
+  una copia (i contorni sono gli stessi). La migliore è scelta per risoluzione, non
+  per colore.
+- **Raffiche con nomi cambiati:** se due scatti diversi sono stati entrambi rinominati,
+  la regola dei nomi non li riconosce.
 
 ## Diagramma E-R
 
@@ -572,6 +590,8 @@ erDiagram
 | `cestino` | TEXT | Dove è stato spostato il file (`~/Immagini/foto_cestino_duplicati/...` o `~/Immagini/foto_cestino_vuoti/...`) |
 | `contenuto` | TEXT | Contenuto dell'immagine: `una_persona`, `piu_persone`, `documento`, `panorama`, `altro`, `errore`. NULL per i file non immagine o non ancora analizzati. Vedi "Analisi del contenuto delle immagini" |
 | `n_visi` | INTEGER | Numero di visi trovati da `scripts/analizza_visi.py`. NULL = foto non ancora analizzata per i visi (o senza persone) |
+| `duplicato_contenuto` | TEXT | Immagine con lo stesso contenuto visivo di altre (vedi `scripts/trova_simili.py`): percorso `dir/file` della copia migliore del gruppo, uguale per tutte le immagini del gruppo, migliore compresa. NULL = nessuna copia trovata |
+| `duplicato_migliore` | INTEGER | 1 = copia migliore del gruppo (risoluzione più alta), 0 = copia peggiore, NULL = fuori dai gruppi |
 
 Chiave naturale: (`dir`, `file`). `md5sum` identifica il contenuto e permette di
 trovare i duplicati:
