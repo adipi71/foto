@@ -27,7 +27,8 @@ final class HomePage {
 
     static String render(Summary s, List<Group> types, List<Group> years, List<Group> dirs,
                          List<Group> contenuti, String contenutoScelto, List<FileRow> contenutoFiles,
-                         String query, List<FileRow> results, int maxResults, FotoRepository.DupSummary dup) {
+                         String query, List<FileRow> results, int maxResults, FotoRepository.DupSummary dup,
+                         FotoRepository.DupSummary dupVideo) {
         StringBuilder h = new StringBuilder(16_384);
         apri(h, "Catalogo foto", "home");
         h.append("<h1>Catalogo foto</h1><p class=\"sub\">Dati letti da <code>foto.sqlite</code>. ")
@@ -41,13 +42,11 @@ final class HomePage {
                 dupLeft == 0 ? "ogni contenuto è presente una sola volta" : "copie con lo stesso md5");
         tile(h, "Duplicati nel cestino", num(s.duplicateFiles()), bytes(s.duplicateBytes()) + " recuperabili");
         tile(h, "File vuoti nel cestino", num(s.emptyFiles()), "0 byte");
-        tile(h, "Senza data", num(s.noDateFiles()), "tra i file presenti");
+        h.append("<a class=\"tile\" href=\"/senza-data\"><div class=\"k\">Senza data</div><div class=\"v\">")
+         .append(num(s.noDateFiles())).append("</div><div class=\"n\">tra i file presenti · inserisci le date</div></a>");
         tile(h, "Record nel DB", num(s.totalFiles()), bytes(s.totalBytes()) + " in totale");
-        if (dup.disponibile()) {
-            h.append("<a class=\"tile\" href=\"/duplicati\"><div class=\"k\">Copie di contenuto</div><div class=\"v\">")
-             .append(num(dup.copie())).append("</div><div class=\"n\">").append(esc(num(dup.gruppi()) + " gruppi, "
-                     + bytes(dup.bytesCopie()) + " · vedi le immagini")).append("</div></a>");
-        }
+        tileCopie(h, dup, "foto", "Copie di foto", "vedi le immagini");
+        tileCopie(h, dupVideo, "video", "Copie di video", "vedi i video");
         h.append("</div>");
 
         // --- Ricerca ---
@@ -158,22 +157,43 @@ final class HomePage {
                   .copie { display:grid; grid-template-columns:repeat(auto-fill, minmax(190px, 1fr)); gap:12px; }
                   .copia { border:1px solid var(--line); border-radius:6px; padding:6px; font-size:.8rem; }
                   .copia.top { border:2px solid var(--ok); }
+                  .copia video { display:block; width:100%; height:170px; object-fit:contain; background:#000; border-radius:4px; }
+                  .copia .nonvisibile { display:flex; align-items:center; justify-content:center; height:170px; background:var(--line); border-radius:4px; color:var(--muted); }
+                  .schede { display:flex; gap:8px; margin:0 0 16px; }
+                  .schede a { padding:4px 12px; border:1px solid var(--line); border-radius:6px; text-decoration:none; }
+                  .schede a.att { background:var(--fg); color:var(--bg); border-color:var(--fg); }
                   .copia img { display:block; width:100%; height:170px; object-fit:contain; background:var(--line); border-radius:4px; }
                   .copia .path { margin-top:4px; }
                   .copia .meta { color:var(--muted); }
                   .badge { display:inline-block; font-size:.72rem; font-weight:600; padding:1px 6px; border-radius:4px; background:var(--ok); color:#fff; }
                   .badge.giu { background:transparent; color:var(--muted); border:1px solid var(--line); }
+                  .copia.fatta { border-color:var(--ok); }
+                  .copia input.data { width:100%; box-sizing:border-box; margin-top:4px; padding:4px 6px; font:inherit; border:1px solid var(--line); border-radius:4px; background:var(--card); color:var(--fg); }
+                  .stato.errore { color:#dc2626; }
+                  .scelta { display:flex; flex-wrap:wrap; gap:12px; align-items:center; }
+                  .scelta select { max-width:100%; padding:6px 8px; font:inherit; background:var(--card); color:var(--fg); border:1px solid var(--line); border-radius:6px; }
+                  .tutta { margin:0 0 16px; padding:10px 12px; background:var(--card); border:1px solid var(--line); border-radius:8px; }
+                  .tutta input { padding:4px 6px; font:inherit; border:1px solid var(--line); border-radius:4px; background:var(--bg); color:var(--fg); }
                   .pagine { display:flex; gap:12px; align-items:center; margin:16px 0; }
                 """;
 
-    /** Apre il documento HTML con stile condiviso e menu; {@code attiva} = "home" o "duplicati". */
+    private static void tileCopie(StringBuilder h, FotoRepository.DupSummary d, String tipo, String k, String vedi) {
+        if (!d.disponibile()) return;
+        h.append("<a class=\"tile\" href=\"/duplicati?tipo=").append(tipo).append("\"><div class=\"k\">").append(esc(k))
+         .append("</div><div class=\"v\">").append(num(d.copie())).append("</div><div class=\"n\">")
+         .append(esc(num(d.gruppi()) + " gruppi, " + bytes(d.bytesCopie()) + " · " + vedi)).append("</div></a>");
+    }
+
+    /** Apre il documento HTML con stile condiviso e menu; {@code attiva} = "home", "duplicati" o "senza-data". */
     static void apri(StringBuilder h, String titolo, String attiva) {
         h.append("<!DOCTYPE html><html lang=\"it\"><head><meta charset=\"utf-8\">")
          .append("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">")
          .append("<title>").append(esc(titolo)).append("</title><style>").append(STILE).append("</style></head><body><main>")
          .append("<nav><a href=\"/\"").append("home".equals(attiva) ? " class=\"att\"" : "").append(">Catalogo</a>")
          .append("<a href=\"/duplicati\"").append("duplicati".equals(attiva) ? " class=\"att\"" : "")
-         .append(">Copie di contenuto</a></nav>");
+         .append(">Copie di contenuto</a>")
+         .append("<a href=\"/senza-data\"").append("senza-data".equals(attiva) ? " class=\"att\"" : "")
+         .append(">Foto senza data</a></nav>");
     }
 
     private static void tile(StringBuilder h, String k, String v, String n) {

@@ -35,6 +35,7 @@ except ImportError:
     Image = None
 
 PROGETTO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+CARTELLA_COPIE = "duplicati"  # dentro foto/, vedi scripts/sposta_copie.py
 
 # Tipi per estensioni che non compaiono ancora nel DB
 TIPI_EXTRA = {
@@ -66,8 +67,10 @@ def scansiona(radice):
     trovati = {}
     radice = os.path.realpath(radice)
     for cartella, sottodir, files in os.walk(radice):
-        sottodir.sort()
         rel = os.path.relpath(cartella, radice)
+        if rel == ".":  # foto/duplicati: copie spostate da sposta_copie.py, fuori dal catalogo
+            sottodir[:] = [s for s in sottodir if s != CARTELLA_COPIE]
+        sottodir.sort()
         d = "." if rel == "." else "./" + rel
         for f in files:
             percorso = os.path.join(cartella, f)

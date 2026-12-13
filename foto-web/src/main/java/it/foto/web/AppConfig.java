@@ -18,7 +18,8 @@ public record AppConfig(
         String serverHost,
         int serverPort,
         int maxResults,
-        int topDirs) {
+        int topDirs,
+        String dateTsv) {
 
     public static AppConfig load() {
         Properties p = new Properties();
@@ -40,7 +41,8 @@ public record AppConfig(
                 p.getProperty("server.host", "localhost"),
                 Integer.parseInt(p.getProperty("server.port", "7070")),
                 Integer.parseInt(p.getProperty("page.max-results", "100")),
-                Integer.parseInt(p.getProperty("page.top-dirs", "15")));
+                Integer.parseInt(p.getProperty("page.top-dirs", "15")),
+                p.getProperty("date.tsv", "/ws/adp/foto/out/date_inserite.tsv").trim());
     }
 
     private static String required(Properties p, String key) {

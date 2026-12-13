@@ -44,6 +44,8 @@ Script e pagina web lavorano su due cartelle, che **non sono nel repository git*
 │   ├── analizza_visi.py         # estrae i visi dalle foto con persone e li raggruppa
 │   ├── trova_simili.py          # trova la stessa immagine in file diversi (altra risoluzione, ricompressa)
 │   ├── trova_video_simili.py    # lo stesso per i video (altra risoluzione, inoltri WhatsApp, MTS->MP4)
+│   ├── sposta_copie.py          # sposta in foto/duplicati/ le copie di foto e video, tiene la migliore
+│   ├── importa_date.py          # importa nel DB le date inserite nella pagina /senza-data
 │   ├── requirements-analisi.txt # dipendenze Python dei due script di analisi
 │   ├── modelli/                 # modelli OpenCV per i visi (YuNet, SFace), ~40 MB
 │   └── .venv/                   # ambiente Python con PyTorch, CLIP, OpenCV (ricreabile)
@@ -59,7 +61,11 @@ Script e pagina web lavorano su due cartelle, che **non sono nel repository git*
     ├── aggiornamento_*.tsv      # report di ogni esecuzione di scripts/aggiorna_db.py
     ├── analisi_immagini_*.tsv   # report di ogni esecuzione di scripts/analizza_immagini.py
     ├── simili_*.tsv             # report di ogni esecuzione di scripts/trova_simili.py
-    └── video_simili_*.tsv       # report di ogni esecuzione di scripts/trova_video_simili.py
+    ├── video_simili_*.tsv       # report di ogni esecuzione di scripts/trova_video_simili.py
+    ├── copie_spostate_*.tsv     # file spostati da scripts/sposta_copie.py
+    ├── ripristina_copie_*.sh    # riporta al loro posto i file spostati da sposta_copie.py
+    ├── date_inserite.tsv        # date scritte a mano nella pagina /senza-data
+    └── importazione_date_*.tsv  # report di ogni esecuzione di scripts/importa_date.py
 ```
 
 ## Server web
@@ -618,6 +624,39 @@ FROM files WHERE duplicato_video_migliore = 0 ORDER BY duplicato_video;
 - **Video con scritte o filtri aggiunti:** spesso scendono sotto 0,90 e restano fuori.
 - **Esportazioni ripetute** dello stesso montaggio (CapCut `lv_0_...`) risultano copie.
 
+## Spostare le copie: `scripts/sposta_copie.py`
+
+Sposta in `foto/duplicati/` le copie trovate da `trova_simili.py` e `trova_video_simili.py`
+(`duplicato_migliore = 0` o `duplicato_video_migliore = 0`) e lascia al suo posto la copia
+migliore di ogni gruppo. Ogni file mantiene il suo percorso sotto `foto/duplicati/`
+(`foto/2016/05/x.mp4` → `foto/duplicati/2016/05/x.mp4`); nessun file viene sovrascritto e
+un file viene spostato solo se la copia migliore esiste. Nel DB la colonna `cestino`
+prende il nuovo percorso, come per i duplicati esatti. `aggiorna_db.py` non scansiona
+`foto/duplicati/`.
+
+```bash
+scripts/sposta_copie.py --dry-run   # cosa verrebbe spostato
+scripts/sposta_copie.py             # sposta, con backup del DB, report e script di ripristino
+```
+
+Eseguito il 13/12/2026: 1.380 foto (1,86 GiB) e 179 video (2,34 GiB) spostati;
+ripristino con `out/ripristina_copie_20261213_185347.sh` (poi rimettere `cestino = NULL`).
+
+## Date inserite a mano: `scripts/importa_date.py`
+
+La pagina web `/senza-data` (vedi `foto-web/README.md`) salva le date in
+`out/date_inserite.tsv`. Lo script le porta in `files.date_str` nel formato EXIF, con
+le parti non note a zero (`1975` → `1975:00:00 00:00:00`, `1975-06-21` →
+`1975:06:21 00:00:00`), e scrive la data come inserita in `files.data_manuale`.
+Aggiorna solo le immagini senza data o con una data già manuale (con `--sovrascrivi`
+anche quelle con una data letta dal file). Si può rilanciare: le date già importate non
+cambiano.
+
+```bash
+scripts/importa_date.py --dry-run
+scripts/importa_date.py
+```
+
 ## Diagramma E-R
 
 Le tabelle `files` e `test` non hanno chiavi primarie né chiavi esterne.
@@ -684,6 +723,7 @@ erDiagram
 | `duplicato_contenuto` | TEXT | Immagine con lo stesso contenuto visivo di altre (vedi `scripts/trova_simili.py`): percorso `dir/file` della copia migliore del gruppo, uguale per tutte le immagini del gruppo, migliore compresa. NULL = nessuna copia trovata |
 | `duplicato_migliore` | INTEGER | 1 = copia migliore del gruppo (risoluzione più alta), 0 = copia peggiore, NULL = fuori dai gruppi |
 | `duplicato_video` | TEXT | Come `duplicato_contenuto`, per i video (vedi `scripts/trova_video_simili.py`): percorso `dir/file` della copia migliore del gruppo. NULL = nessuna copia trovata |
+| `data_manuale` | TEXT | Data inserita a mano nella pagina `/senza-data` e importata con `scripts/importa_date.py` (`1975`, `1975-06`, `1975-06-21`, `1975-06-21 14:30`). NULL = data letta dal file o assente |
 | `duplicato_video_migliore` | INTEGER | 1 = copia migliore del gruppo di video, 0 = copia peggiore, NULL = fuori dai gruppi |
 
 Chiave naturale: (`dir`, `file`). `md5sum` identifica il contenuto e permette di

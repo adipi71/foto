@@ -24,12 +24,39 @@ public final class FotoRepository {
                           String dateStr, String md5, String duplicatoDi, String cestino,
                           String contenuto) {}
 
-    /** Riepilogo delle copie di contenuto (colonne duplicato_contenuto/duplicato_migliore). */
+    /**
+     * Le due famiglie di copie di contenuto: foto (scripts/trova_simili.py) e video
+     * (scripts/trova_video_simili.py). Nomi di colonne e tabelle sono costanti, mai input dell'utente.
+     */
+    public enum Tipo {
+        FOTO("foto", "duplicato_contenuto", "duplicato_migliore", "impronte", "scripts/trova_simili.py"),
+        VIDEO("video", "duplicato_video", "duplicato_video_migliore", "impronte_video", "scripts/trova_video_simili.py");
+
+        public final String param, chiave, migliore, impronte, script;
+
+        Tipo(String param, String chiave, String migliore, String impronte, String script) {
+            this.param = param;
+            this.chiave = chiave;
+            this.migliore = migliore;
+            this.impronte = impronte;
+            this.script = script;
+        }
+
+        /** Tipo indicato da ?tipo=..., FOTO se assente o non valido. */
+        public static Tipo da(String param) {
+            return "video".equals(param) ? VIDEO : FOTO;
+        }
+    }
+
+    /** Riepilogo delle copie di contenuto di un tipo. */
     public record DupSummary(boolean disponibile, long gruppi, long copie, long bytesCopie) {}
 
-    /** Un'immagine di un gruppo di copie. larghezza/altezza 0 se non note (tabella impronte assente). */
+    /**
+     * Un file di un gruppo di copie. larghezza/altezza 0 se non note (tabella delle impronte assente);
+     * durata in secondi, 0 per le foto.
+     */
     public record DupFile(String dir, String file, long bytes, String dateStr, String contenuto,
-                          int larghezza, int altezza, boolean migliore) {}
+                          int larghezza, int altezza, double durata, boolean migliore) {}
 
     public record DupGroup(String chiave, List<DupFile> files) {}
 
@@ -128,43 +155,69 @@ public final class FotoRepository {
             LIMIT ?
             """;
 
-    // Copie di contenuto: scritte da scripts/trova_simili.py. Solo file ancora presenti.
-    // Il filtro (?2) vale per i gruppi con almeno un'immagine in una cartella che contiene il testo.
+    // Copie di contenuto: scritte da scripts/trova_simili.py (foto) e trova_video_simili.py (video).
+    // {K} e {M} sono le colonne chiave e migliore del Tipo. Solo file ancora presenti.
+    // Il filtro sulla cartella vale per i gruppi con almeno un file in una cartella che contiene il testo.
+    // Un gruppo conta solo se ha ancora almeno una copia presente (non spostata da sposta_copie.py).
     private static final String SQL_DUP_SUMMARY = """
-            SELECT COUNT(DISTINCT duplicato_contenuto),
-                   SUM(duplicato_migliore = 0),
-                   COALESCE(SUM(CASE WHEN duplicato_migliore = 0 THEN CAST(size AS INTEGER) END), 0)
+            SELECT COUNT(DISTINCT CASE WHEN {M} = 0 THEN {K} END),
+                   SUM({M} = 0),
+                   COALESCE(SUM(CASE WHEN {M} = 0 THEN CAST(size AS INTEGER) END), 0)
             FROM files
-            WHERE cestino IS NULL AND duplicato_contenuto IS NOT NULL
+            WHERE cestino IS NULL AND {K} IS NOT NULL
             """;
 
     private static final String SQL_DUP_GRUPPI = """
-            SELECT duplicato_contenuto
+            SELECT {K}
             FROM files
-            WHERE cestino IS NULL AND duplicato_contenuto IS NOT NULL
-            GROUP BY duplicato_contenuto
-            HAVING SUM(dir LIKE ? ESCAPE '\\') > 0
+            WHERE cestino IS NULL AND {K} IS NOT NULL
+            GROUP BY {K}
+            HAVING SUM(dir LIKE ? ESCAPE '\\') > 0 AND SUM({M} = 0) > 0
             ORDER BY COUNT(*) DESC,
-                     SUM(CASE WHEN duplicato_migliore = 0 THEN CAST(size AS INTEGER) ELSE 0 END) DESC,
-                     duplicato_contenuto
+                     SUM(CASE WHEN {M} = 0 THEN CAST(size AS INTEGER) ELSE 0 END) DESC,
+                     {K}
             LIMIT ? OFFSET ?
             """;
 
     private static final String SQL_DUP_CONTA = """
             SELECT COUNT(*) FROM (
                 SELECT 1 FROM files
-                WHERE cestino IS NULL AND duplicato_contenuto IS NOT NULL
-                GROUP BY duplicato_contenuto
-                HAVING SUM(dir LIKE ? ESCAPE '\\') > 0)
+                WHERE cestino IS NULL AND {K} IS NOT NULL
+                GROUP BY {K}
+                HAVING SUM(dir LIKE ? ESCAPE '\\') > 0 AND SUM({M} = 0) > 0)
             """;
 
     private static final String SQL_DUP_FILES = """
-            SELECT f.duplicato_contenuto, f.dir, f.file, CAST(f.size AS INTEGER), f.date_str, f.contenuto,
-                   %s, f.duplicato_migliore
-            FROM files f %s
-            WHERE f.cestino IS NULL AND f.duplicato_contenuto IN (%s)
-            ORDER BY f.duplicato_migliore DESC, f.dir, f.file
+            SELECT f.{K}, f.dir, f.file, CAST(f.size AS INTEGER), f.date_str, f.contenuto,
+                   {DIM}, f.{M}
+            FROM files f {JOIN}
+            WHERE f.cestino IS NULL AND f.{K} IN ({IN})
+            ORDER BY f.{M} DESC, f.dir, f.file
             """;
+
+    private static String sqlDup(String sql, Tipo t) {
+        return sql.replace("{K}", t.chiave).replace("{M}", t.migliore);
+    }
+
+    // Immagini presenti senza data (date_str vuota), per la pagina /senza-data
+    private static final String FILTRO_SENZA_DATA =
+            "cestino IS NULL AND COALESCE(date_str, '') = '' AND " + FILTRO_IMMAGINI;
+
+    private static final String SQL_SENZA_DATA_CARTELLE = """
+            SELECT dir, COUNT(*), COALESCE(SUM(CAST(size AS INTEGER)), 0)
+            FROM files WHERE %s
+            GROUP BY dir ORDER BY dir
+            """.formatted(FILTRO_SENZA_DATA);
+
+    private static final String SQL_SENZA_DATA_FILES = """
+            SELECT %s FROM files
+            WHERE dir = ? AND %s
+            ORDER BY file
+            LIMIT ? OFFSET ?
+            """.formatted(COLONNE_FILE, FILTRO_SENZA_DATA);
+
+    private static final String SQL_SENZA_DATA_UNA =
+            "SELECT 1 FROM files WHERE dir = ? AND file = ? AND " + FILTRO_SENZA_DATA + " LIMIT 1";
 
     private static final String SQL_PRESENTE =
             "SELECT 1 FROM files WHERE dir = ? AND file = ? AND cestino IS NULL AND size <> '0' LIMIT 1";
@@ -256,21 +309,49 @@ public final class FotoRepository {
         }
     }
 
-    public DupSummary dupSummary() throws SQLException {
+    /** Cartelle con immagini senza data, in ordine alfabetico (label = dir). */
+    public List<Group> senzaDataCartelle() throws SQLException {
+        return groups(SQL_SENZA_DATA_CARTELLE, ps -> { });
+    }
+
+    /** Immagini senza data di una cartella, per nome. */
+    public List<FileRow> senzaDataFiles(String dir, int limit, int offset) throws SQLException {
+        List<FileRow> out = new ArrayList<>();
+        try (Connection c = db.connect(); PreparedStatement ps = c.prepareStatement(SQL_SENZA_DATA_FILES)) {
+            ps.setString(1, dir);
+            ps.setInt(2, limit);
+            ps.setInt(3, offset);
+            readFiles(ps, out);
+        }
+        return out;
+    }
+
+    /** True se il file è un'immagine presente e senza data: solo a queste si può dare una data. */
+    public boolean senzaData(String dir, String file) throws SQLException {
+        try (Connection c = db.connect(); PreparedStatement ps = c.prepareStatement(SQL_SENZA_DATA_UNA)) {
+            ps.setString(1, dir);
+            ps.setString(2, file);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next();
+            }
+        }
+    }
+
+    public DupSummary dupSummary(Tipo t) throws SQLException {
         try (Connection c = db.connect()) {
-            if (!haColonna(c, "files", "duplicato_contenuto") || !haColonna(c, "files", "duplicato_migliore")) {
+            if (!haColonna(c, "files", t.chiave) || !haColonna(c, "files", t.migliore)) {
                 return new DupSummary(false, 0, 0, 0);
             }
-            try (PreparedStatement ps = c.prepareStatement(SQL_DUP_SUMMARY); ResultSet rs = ps.executeQuery()) {
+            try (PreparedStatement ps = c.prepareStatement(sqlDup(SQL_DUP_SUMMARY, t)); ResultSet rs = ps.executeQuery()) {
                 rs.next();
                 return new DupSummary(true, rs.getLong(1), rs.getLong(2), rs.getLong(3));
             }
         }
     }
 
-    /** Numero di gruppi con almeno un'immagine in una cartella che contiene {@code cartella}. */
-    public long dupGroupCount(String cartella) throws SQLException {
-        try (Connection c = db.connect(); PreparedStatement ps = c.prepareStatement(SQL_DUP_CONTA)) {
+    /** Numero di gruppi con almeno un file in una cartella che contiene {@code cartella}. */
+    public long dupGroupCount(Tipo t, String cartella) throws SQLException {
+        try (Connection c = db.connect(); PreparedStatement ps = c.prepareStatement(sqlDup(SQL_DUP_CONTA, t))) {
             ps.setString(1, "%" + escapeLike(cartella) + "%");
             try (ResultSet rs = ps.executeQuery()) {
                 rs.next();
@@ -280,10 +361,10 @@ public final class FotoRepository {
     }
 
     /** Gruppi di copie, dai più numerosi; in ogni gruppo prima la copia migliore. */
-    public List<DupGroup> dupGroups(String cartella, int limit, int offset) throws SQLException {
+    public List<DupGroup> dupGroups(Tipo t, String cartella, int limit, int offset) throws SQLException {
         List<String> chiavi = new ArrayList<>();
         try (Connection c = db.connect()) {
-            try (PreparedStatement ps = c.prepareStatement(SQL_DUP_GRUPPI)) {
+            try (PreparedStatement ps = c.prepareStatement(sqlDup(SQL_DUP_GRUPPI, t))) {
                 ps.setString(1, "%" + escapeLike(cartella) + "%");
                 ps.setInt(2, limit);
                 ps.setInt(3, offset);
@@ -293,11 +374,12 @@ public final class FotoRepository {
             }
             if (chiavi.isEmpty()) return List.of();
 
-            boolean impronte = haTabella(c, "impronte");
-            String sql = SQL_DUP_FILES.formatted(
-                    impronte ? "COALESCE(i.larghezza, 0), COALESCE(i.altezza, 0)" : "0, 0",
-                    impronte ? "LEFT JOIN impronte i ON i.dir = f.dir AND i.file = f.file" : "",
-                    String.join(",", java.util.Collections.nCopies(chiavi.size(), "?")));
+            boolean impronte = haTabella(c, t.impronte);
+            String durata = t == Tipo.VIDEO ? "COALESCE(i.durata, 0)" : "0";
+            String sql = sqlDup(SQL_DUP_FILES, t)
+                    .replace("{DIM}", impronte ? "COALESCE(i.larghezza, 0), COALESCE(i.altezza, 0), " + durata : "0, 0, 0")
+                    .replace("{JOIN}", impronte ? "LEFT JOIN " + t.impronte + " i ON i.dir = f.dir AND i.file = f.file" : "")
+                    .replace("{IN}", String.join(",", java.util.Collections.nCopies(chiavi.size(), "?")));
             java.util.Map<String, List<DupFile>> perGruppo = new java.util.HashMap<>();
             try (PreparedStatement ps = c.prepareStatement(sql)) {
                 for (int i = 0; i < chiavi.size(); i++) ps.setString(i + 1, chiavi.get(i));
@@ -305,7 +387,7 @@ public final class FotoRepository {
                     while (rs.next()) {
                         perGruppo.computeIfAbsent(rs.getString(1), k -> new ArrayList<>()).add(new DupFile(
                                 rs.getString(2), rs.getString(3), rs.getLong(4), rs.getString(5), rs.getString(6),
-                                rs.getInt(7), rs.getInt(8), rs.getInt(9) == 1));
+                                rs.getInt(7), rs.getInt(8), rs.getDouble(9), rs.getInt(10) == 1));
                     }
                 }
             }

@@ -11,7 +11,8 @@ dall'archivio `../foto/`.
   link simbolico, come `foto -> ~/Immagini/foto`).
 
 Se il DB o la cartella delle foto mancano, il server non parte e dice quale dei due manca.
-La pagina **non scrive mai file**: apre il DB in sola lettura e crea le miniature in
+La pagina **non scrive file**, con una sola eccezione: le date inserite in `/senza-data`
+vanno nel file TSV `date.tsv` (vedi sotto). Apre il DB in sola lettura e crea le miniature in
 memoria, leggendo le immagini da `foto.dir`. In `foto-web/` non finisce nessuna immagine.
 Usa Java 21+, Javalin 7 e JDBC puro (solo `PreparedStatement`, nessun ORM).
 
@@ -38,6 +39,7 @@ Poi apri <http://localhost:7070/>. Per fermare: `Ctrl+C`.
 | `server.port`      | `7070`                                | Porta HTTP |
 | `page.max-results` | `100`                                 | Righe massime nei risultati di ricerca |
 | `page.top-dirs`    | `15`                                  | Righe nella tabella "Cartelle più grandi" |
+| `date.tsv`         | `/ws/adp/foto/out/date_inserite.tsv`  | File in cui `/senza-data` salva le date inserite a mano |
 
 Per usare un file esterno senza ricompilare:
 
@@ -61,6 +63,20 @@ mvn exec:java -Dapp.config=/percorso/application.properties
   `duplicato_migliore`), con le miniature. La copia migliore (risoluzione più alta) è
   bordata di verde. 30 gruppi per pagina, filtro per cartella (`/duplicati?cartella=whatsapp`).
   Cliccando una miniatura si apre l'immagine a 1800 px; "file originale" apre il file così com'è.
+  Due schede: **Foto** e **Video** (`/duplicati?tipo=video`, gruppi di
+  `scripts/trova_video_simili.py`, colonne `duplicato_video` e `duplicato_video_migliore`).
+  I video si vedono e si riproducono nella pagina; l'anteprima si carica quando il video
+  entra nello schermo. Si contano solo i gruppi con almeno una copia ancora presente:
+  dopo `scripts/sposta_copie.py` la pagina è vuota.
+- **Foto senza data** (`/senza-data`): le immagini presenti con `date_str` vuota, una
+  cartella alla volta (60 per pagina), con un campo data sotto ogni miniatura. La data si
+  salva da sola quando si esce dal campo o si preme Invio; formati: `1975`, `1975-06`,
+  `1975-06-21`, `21/06/1975`, `1975-06-21 14:30`; campo vuoto = cancella. In cima c'è
+  "Data per tutta la cartella", già compilata se il nome della cartella contiene una data
+  (`2011.04.11-Compleanno` → `2011-04-11`), da applicare alle foto ancora senza data o a
+  tutte. Le date vanno solo nel file `date.tsv` (colonne `dir`, `file`, `data`,
+  `inserita_il`), mai nel DB: per portarle nel DB si usa `scripts/importa_date.py`, dopo
+  il quale le foto escono dalla pagina.
 
 ### Immagini
 
@@ -69,6 +85,12 @@ mvn exec:java -Dapp.config=/percorso/application.properties
 | `/img/mini?d=<dir>&f=<file>` | JPEG con lato lungo di 400 px, raddrizzato secondo l'EXIF |
 | `/img/vedi?d=<dir>&f=<file>` | JPEG con lato lungo di 1800 px |
 | `/img/originale?d=<dir>&f=<file>` | il file originale, invariato |
+| `/video?d=<dir>&f=<file>` | un video, invariato, con le richieste Range (per anteprima e riproduzione) |
+| `POST /senza-data/salva` | `d`, `f`, `data`: salva la data di una foto nel TSV; risponde con la data normalizzata |
+| `POST /senza-data/cartella` | `d`, `data`, `tutte`: la stessa data a tutte le foto senza data della cartella |
+
+Le due `POST` accettano solo richieste dalla pagina stessa (intestazione `Origin` uguale
+all'indirizzo del server) e solo per immagini presenti senza data nel DB.
 
 `d` e `f` sono le colonne `dir` e `file` del DB. Vengono servite solo immagini presenti
 nel catalogo (non nel cestino) e il cui percorso reale sta dentro `foto.dir`: tutto il
@@ -86,6 +108,8 @@ src/main/java/it/foto/web/
 ├── Database.java       # connessioni JDBC (DriverManager)
 ├── FotoRepository.java # query SQL con PreparedStatement
 ├── HomePage.java       # HTML della pagina principale e stile comune (con escape dell'output)
-├── DuplicatiPage.java  # HTML della pagina /duplicati
+├── DuplicatiPage.java  # HTML della pagina /duplicati (foto e video)
+├── SenzaDataPage.java  # HTML della pagina /senza-data
+├── DateManuali.java    # date inserite a mano: lettura/scrittura del TSV e controllo del formato
 └── Immagini.java       # lettura da foto.dir e miniature in memoria (EXIF, sicurezza percorsi)
 ```

@@ -32,12 +32,18 @@ import java.util.concurrent.Semaphore;
  */
 final class Immagini {
 
-    /** Tipi MIME dei file che il browser sa mostrare così come sono. */
-    private static final Map<String, String> MIME = Map.of(
-            "jpg", "image/jpeg", "jpeg", "image/jpeg", "png", "image/png",
-            "gif", "image/gif", "webp", "image/webp", "bmp", "image/bmp",
-            "tif", "image/tiff", "tiff", "image/tiff",
-            "heic", "image/heic", "heif", "image/heif");
+    /** Tipi MIME dei file serviti così come sono (immagini e video). */
+    private static final Map<String, String> MIME = Map.ofEntries(
+            Map.entry("jpg", "image/jpeg"), Map.entry("jpeg", "image/jpeg"), Map.entry("png", "image/png"),
+            Map.entry("gif", "image/gif"), Map.entry("webp", "image/webp"), Map.entry("bmp", "image/bmp"),
+            Map.entry("tif", "image/tiff"), Map.entry("tiff", "image/tiff"),
+            Map.entry("heic", "image/heic"), Map.entry("heif", "image/heif"),
+            // video: i .mov dei telefoni sono H.264 come gli mp4, i browser li riproducono come video/mp4
+            Map.entry("mp4", "video/mp4"), Map.entry("m4v", "video/mp4"), Map.entry("mov", "video/mp4"),
+            Map.entry("3gp", "video/3gpp"), Map.entry("3gpp", "video/3gpp"), Map.entry("webm", "video/webm"),
+            Map.entry("mkv", "video/x-matroska"), Map.entry("avi", "video/x-msvideo"),
+            Map.entry("mts", "video/mp2t"), Map.entry("m2ts", "video/mp2t"),
+            Map.entry("mpg", "video/mpeg"), Map.entry("mpeg", "video/mpeg"), Map.entry("vob", "video/mpeg"));
 
     private static final int CACHE_VOCI = 600;           // ~ 600 x 20 KB = 12 MB di RAM al massimo
     private static final Semaphore IN_CORSO = new Semaphore(4); // limita la memoria per le immagini grandi
