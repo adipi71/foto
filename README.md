@@ -43,6 +43,7 @@ Script e pagina web lavorano su due cartelle, che **non sono nel repository git*
 │   ├── analizza_immagini.py     # classifica le immagini: una/più persone, documento, panorama, altro
 │   ├── analizza_visi.py         # estrae i visi dalle foto con persone e li raggruppa
 │   ├── trova_simili.py          # trova la stessa immagine in file diversi (altra risoluzione, ricompressa)
+│   ├── trova_video_simili.py    # lo stesso per i video (altra risoluzione, inoltri WhatsApp, MTS->MP4)
 │   ├── requirements-analisi.txt # dipendenze Python dei due script di analisi
 │   ├── modelli/                 # modelli OpenCV per i visi (YuNet, SFace), ~40 MB
 │   └── .venv/                   # ambiente Python con PyTorch, CLIP, OpenCV (ricreabile)
@@ -57,7 +58,8 @@ Script e pagina web lavorano su due cartelle, che **non sono nel repository git*
     ├── ripristina_vuoti.sh      # riporta in foto/ i file vuoti spostati nel cestino
     ├── aggiornamento_*.tsv      # report di ogni esecuzione di scripts/aggiorna_db.py
     ├── analisi_immagini_*.tsv   # report di ogni esecuzione di scripts/analizza_immagini.py
-    └── simili_*.tsv             # report di ogni esecuzione di scripts/trova_simili.py
+    ├── simili_*.tsv             # report di ogni esecuzione di scripts/trova_simili.py
+    └── video_simili_*.tsv       # report di ogni esecuzione di scripts/trova_video_simili.py
 ```
 
 ## Server web
@@ -557,6 +559,65 @@ FROM files WHERE duplicato_migliore = 0 GROUP BY dir ORDER BY mb DESC;
 - **Raffiche con nomi cambiati:** se due scatti diversi sono stati entrambi rinominati,
   la regola dei nomi non li riconosce.
 
+## Video simili: `scripts/trova_video_simili.py`
+
+Come `trova_simili.py`, ma per i video (mp4, mov, mts, avi, vob, mpg, 3gp, ...): trova lo
+stesso video salvato a risoluzioni diverse, ricompresso, convertito in un altro formato o
+inoltrato con WhatsApp. Usa solo OpenCV e NumPy del `.venv` (OpenCV legge i video con FFmpeg
+incluso, non serve installare `ffmpeg`).
+
+### Come funziona
+
+1. **Impronta:** per ogni video legge durata, fps e risoluzione (già ruotata) ed estrae 16
+   fotogrammi a posizioni fisse della durata; di ognuno calcola il pHash a 64 bit. I
+   fotogrammi quasi uniformi (neri) non contano. Tutto finisce nella tabella
+   `impronte_video` ed è incrementale. La prima volta: circa 70 minuti per 4.900 video
+   (380 GB); i file MTS grandi sono i più lenti, fino a 30 secondi l'uno.
+2. **Candidati:** coppie con durata quasi uguale (al massimo 0,3 s di differenza, o lo
+   0,5% per i video lunghi) e con mediana dei bit diversi tra i pHash dei fotogrammi
+   corrispondenti al massimo 10 su 64.
+3. **Verifica:** riapre 8 fotogrammi per video, ridotti a 32×32 in grigi, e calcola la
+   correlazione fotogramma per fotogramma. Serve una mediana di almeno 0,90: le copie
+   WhatsApp danno 0,92-0,99, le copie alla stessa risoluzione 1. I contorni usati per le
+   foto qui non funzionano: una copia a 640×352 di un video Full HD è troppo sfocata.
+4. **Gruppi:** la copia migliore ha più pixel; a parità la durata maggiore, più fps,
+   fuori da `a/`, poi il file più grande. Ogni copia viene confrontata di nuovo con la
+   migliore.
+
+Scrive in `files` le colonne `duplicato_video` e `duplicato_video_migliore` (separate da
+quelle delle foto, così la pagina `/duplicati` non riceve video) e il report
+`out/video_simili_<data_ora>.tsv`. Non sposta né cancella file.
+
+### Uso
+
+```bash
+cd /ws/adp/foto
+# prova su 300 video, senza scrivere nel DB le colonne dei duplicati
+scripts/.venv/bin/python scripts/trova_video_simili.py --campione 300 --dry-run
+# tutti i video: ~70 minuti la prima volta, poi ~2 minuti
+scripts/.venv/bin/python scripts/trova_video_simili.py
+```
+
+Opzioni utili: `--soglia-hash` (default 10), `--soglia-pixel` (default 0.90),
+`--tolleranza-durata` (default 0.005, minimo 0,3 s), `--processi`, `--no-backup`.
+
+Risultato del 13/12/2026 su 4.881 video (25 non leggibili): 172 gruppi, 179 copie oltre
+alla migliore (158 a risoluzione diversa, 21 alla stessa risoluzione), 2,34 GiB.
+Quasi tutte sono inoltri WhatsApp (640×352) degli originali del telefono.
+
+```sql
+-- copie da valutare, ciascuna con la copia migliore del suo gruppo
+SELECT dir || '/' || file AS copia, duplicato_video AS migliore
+FROM files WHERE duplicato_video_migliore = 0 ORDER BY duplicato_video;
+```
+
+### Limiti noti
+
+- **Video tagliati, montaggi, spezzoni:** se inizio o fine sono diversi i fotogrammi non
+  corrispondono e la copia non viene trovata (es. un video accorciato prima dell'invio).
+- **Video con scritte o filtri aggiunti:** spesso scendono sotto 0,90 e restano fuori.
+- **Esportazioni ripetute** dello stesso montaggio (CapCut `lv_0_...`) risultano copie.
+
 ## Diagramma E-R
 
 Le tabelle `files` e `test` non hanno chiavi primarie né chiavi esterne.
@@ -622,6 +683,8 @@ erDiagram
 | `n_visi` | INTEGER | Numero di visi trovati da `scripts/analizza_visi.py`. NULL = foto non ancora analizzata per i visi (o senza persone) |
 | `duplicato_contenuto` | TEXT | Immagine con lo stesso contenuto visivo di altre (vedi `scripts/trova_simili.py`): percorso `dir/file` della copia migliore del gruppo, uguale per tutte le immagini del gruppo, migliore compresa. NULL = nessuna copia trovata |
 | `duplicato_migliore` | INTEGER | 1 = copia migliore del gruppo (risoluzione più alta), 0 = copia peggiore, NULL = fuori dai gruppi |
+| `duplicato_video` | TEXT | Come `duplicato_contenuto`, per i video (vedi `scripts/trova_video_simili.py`): percorso `dir/file` della copia migliore del gruppo. NULL = nessuna copia trovata |
+| `duplicato_video_migliore` | INTEGER | 1 = copia migliore del gruppo di video, 0 = copia peggiore, NULL = fuori dai gruppi |
 
 Chiave naturale: (`dir`, `file`). `md5sum` identifica il contenuto e permette di
 trovare i duplicati:
@@ -647,6 +710,20 @@ Creata da `scripts/analizza_visi.py` al primo avvio: una riga per ogni viso trov
 | `miniatura` | TEXT | Percorso della miniatura 160×160, relativo alla cartella del progetto |
 | `descrizione` | TEXT | Descrizione automatica, es. `Bambino, sorridente. Viso 2 di 3 in foto/2016/12/IMG_1234.jpg, 09/12/2016.` |
 | `embedding` | BLOB | Impronta del viso (128 numeri float32) usata per il confronto |
+
+### `impronte_video`
+
+Creata da `scripts/trova_video_simili.py`: una riga per ogni video analizzato.
+
+| Colonna | Tipo | Note |
+|---------|------|------|
+| `dir`, `file` | TEXT | Chiave primaria; corrispondono a `files.dir`, `files.file` |
+| `size` | TEXT | Dimensione al momento dell'analisi: se cambia, l'impronta viene rifatta |
+| `durata`, `fps` | REAL | Secondi e fotogrammi al secondo. NULL = video non leggibile (vedi `errore`) |
+| `larghezza`, `altezza` | INTEGER | Dimensioni dei fotogrammi, già ruotate |
+| `hash` | BLOB | 16 pHash da 64 bit (int64 little endian), uno per fotogramma |
+| `validi` | INTEGER | Maschera di bit: il fotogramma k è valido (leggibile e non uniforme) se il bit k è 1 |
+| `errore` | TEXT | Messaggio di errore, NULL se tutto bene |
 
 ### `test` — 3 righe
 
