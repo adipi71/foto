@@ -16,6 +16,7 @@ memorizzato nel database SQLite `foto.sqlite`.
 │   ├── aggiorna_db.py           # allinea foto.sqlite al contenuto di foto/
 │   ├── analizza_immagini.py     # classifica le immagini: una/più persone, documento, panorama, altro
 │   ├── analizza_visi.py         # estrae i visi dalle foto con persone e li raggruppa
+│   ├── trova_simili.py          # trova la stessa immagine in file diversi (altra risoluzione, ricompressa)
 │   ├── requirements-analisi.txt # dipendenze Python dei due script di analisi
 │   ├── modelli/                 # modelli OpenCV per i visi (YuNet, SFace), ~40 MB
 │   └── .venv/                   # ambiente Python con PyTorch, CLIP, OpenCV (ricreabile)
@@ -29,7 +30,8 @@ memorizzato nel database SQLite `foto.sqlite`.
     ├── ripristina_duplicati.sh  # riporta in foto/ i duplicati spostati nel cestino
     ├── ripristina_vuoti.sh      # riporta in foto/ i file vuoti spostati nel cestino
     ├── aggiornamento_*.tsv      # report di ogni esecuzione di scripts/aggiorna_db.py
-    └── analisi_immagini_*.tsv   # report di ogni esecuzione di scripts/analizza_immagini.py
+    ├── analisi_immagini_*.tsv   # report di ogni esecuzione di scripts/analizza_immagini.py
+    └── simili_*.tsv             # report di ogni esecuzione di scripts/trova_simili.py
 ```
 
 ## Server web
@@ -457,6 +459,55 @@ GROUP BY dir, file HAVING COUNT(DISTINCT gruppo) = 2;
 - **Descrizione:** età, espressione e occhiali sono una stima automatica e possono sbagliare.
 - **Memoria:** il raggruppamento usa circa 5 GB di RAM per 25.000 visi e 13 GB per 40.000.
   Oltre 50.000 visi lo script non aggiorna i gruppi e lo segnala.
+
+## Immagini simili: `scripts/trova_simili.py`
+
+Trova la stessa immagine salvata in file diversi: a risoluzioni diverse, ricompressa,
+senza EXIF, TIF e JPG dello stesso scatto, copie inviate con WhatsApp. Il controllo con
+md5 di `aggiorna_db.py` trova solo le copie identiche byte per byte.
+
+Non serve nessun modello: usa solo Pillow, NumPy e OpenCV del `.venv`.
+
+### Come funziona
+
+1. **Impronta:** per ogni immagine calcola un hash percettivo (pHash, 64 bit) e lo salva
+   nella tabella `impronte` insieme alle dimensioni originali. È incrementale: le
+   impronte già calcolate non vengono rifatte.
+2. **Candidati:** coppie con pHash che differiscono al massimo di 10 bit su 64. Qui
+   finiscono anche le foto a raffica.
+3. **Verifica:** confronta i contorni delle due immagini ridotte a 128×128 pixel. Una copia
+   dà almeno 0,98; in uno scatto diverso il soggetto si muove e il valore scende.
+4. **Gruppi:** in ogni gruppo tiene la copia con più pixel (a parità: quella fuori da `a/`,
+   poi il file più grande) e scrive il suo percorso in `files.simile_a` delle altre.
+
+Non sposta né cancella file: il report `out/simili_<data_ora>.tsv` va controllato a mano.
+
+### Uso
+
+```bash
+cd /ws/adp/foto
+# prova su 3000 foto con persone, senza scrivere files.simile_a
+scripts/.venv/bin/python scripts/trova_simili.py --contenuto una_persona,piu_persone --campione 3000 --dry-run
+# tutte le immagini (~170 immagini/s per le impronte: pochi minuti)
+scripts/.venv/bin/python scripts/trova_simili.py
+```
+
+Opzioni utili: `--soglia-hash` (default 10), `--soglia-pixel` (default 0.98),
+`--processi`, `--no-backup`.
+
+### Esempi di query
+
+```sql
+-- copie da valutare, con la copia da tenere
+SELECT dir || '/' || file AS copia, simile_a AS tieni FROM files
+WHERE simile_a IS NOT NULL ORDER BY simile_a;
+```
+
+### Limiti noti
+
+- **Raffiche col cavalletto:** due scatti quasi identici (cambia solo un braccio) possono
+  superare la verifica. Nel test su 3000 foto è successo una volta su 37 copie.
+- **Ritagli, rotazioni, ritocchi pesanti:** non vengono riconosciuti come la stessa immagine.
 
 ## Diagramma E-R
 

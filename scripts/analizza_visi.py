@@ -145,7 +145,7 @@ def _inizializza():
     global _rilevatore, _impronta
     signal.signal(signal.SIGINT, signal.SIG_IGN)  # Ctrl+C lo gestisce il processo principale
     cv2.setNumThreads(1)
-    cv2.setLogLevel(2)  # solo errori: nasconde gli avvisi "setPreferableTarget" di OpenCV 5
+    cv2.utils.logging.setLogLevel(cv2.utils.logging.LOG_LEVEL_ERROR)  # nasconde gli avvisi "setPreferableTarget" di OpenCV 5
     _rilevatore = cv2.FaceDetectorYN.create(MODELLO_RILEVATORE, "", (320, 320), SOGLIA_VISO, 0.3, 5000)
     _impronta = cv2.FaceRecognizerSF.create(MODELLO_IMPRONTA, "")
 
