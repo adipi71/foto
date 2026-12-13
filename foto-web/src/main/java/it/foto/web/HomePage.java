@@ -170,6 +170,10 @@ final class HomePage {
                   .copia.fatta { border-color:var(--ok); }
                   .copia input.data { width:100%; box-sizing:border-box; margin-top:4px; padding:4px 6px; font:inherit; border:1px solid var(--line); border-radius:4px; background:var(--card); color:var(--fg); }
                   .stato.errore { color:#dc2626; }
+                  .copia label.elimina { display:block; margin-top:4px; color:var(--muted); cursor:pointer; }
+                  .copia.eliminabile { border:2px solid #dc2626; }
+                  .copia.eliminabile img { opacity:.35; }
+                  .copia.eliminabile label.elimina { color:#dc2626; font-weight:600; }
                   .scelta { display:flex; flex-wrap:wrap; gap:12px; align-items:center; }
                   .scelta select { max-width:100%; padding:6px 8px; font:inherit; background:var(--card); color:var(--fg); border:1px solid var(--line); border-radius:6px; }
                   .tutta { margin:0 0 16px; padding:10px 12px; background:var(--card); border:1px solid var(--line); border-radius:8px; }

@@ -19,7 +19,8 @@ public record AppConfig(
         int serverPort,
         int maxResults,
         int topDirs,
-        String dateTsv) {
+        String dateTsv,
+        String eliminabiliTsv) {
 
     public static AppConfig load() {
         Properties p = new Properties();
@@ -42,7 +43,8 @@ public record AppConfig(
                 Integer.parseInt(p.getProperty("server.port", "7070")),
                 Integer.parseInt(p.getProperty("page.max-results", "100")),
                 Integer.parseInt(p.getProperty("page.top-dirs", "15")),
-                p.getProperty("date.tsv", "/ws/adp/foto/out/date_inserite.tsv").trim());
+                p.getProperty("date.tsv", "/ws/adp/foto/out/date_inserite.tsv").trim(),
+                p.getProperty("eliminabili.tsv", "/ws/adp/foto/out/eliminabili.tsv").trim());
     }
 
     private static String required(Properties p, String key) {

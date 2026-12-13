@@ -46,6 +46,7 @@ Script e pagina web lavorano su due cartelle, che **non sono nel repository git*
 │   ├── trova_video_simili.py    # lo stesso per i video (altra risoluzione, inoltri WhatsApp, MTS->MP4)
 │   ├── sposta_copie.py          # sposta in foto/duplicati/ le copie di foto e video, tiene la migliore
 │   ├── importa_date.py          # importa nel DB le date inserite nella pagina /senza-data
+│   ├── importa_eliminabili.py   # importa nel DB le foto segnate eliminabili in /senza-data
 │   ├── requirements-analisi.txt # dipendenze Python dei due script di analisi
 │   ├── modelli/                 # modelli OpenCV per i visi (YuNet, SFace), ~40 MB
 │   └── .venv/                   # ambiente Python con PyTorch, CLIP, OpenCV (ricreabile)
@@ -65,7 +66,9 @@ Script e pagina web lavorano su due cartelle, che **non sono nel repository git*
     ├── copie_spostate_*.tsv     # file spostati da scripts/sposta_copie.py
     ├── ripristina_copie_*.sh    # riporta al loro posto i file spostati da sposta_copie.py
     ├── date_inserite.tsv        # date scritte a mano nella pagina /senza-data
-    └── importazione_date_*.tsv  # report di ogni esecuzione di scripts/importa_date.py
+    ├── importazione_date_*.tsv  # report di ogni esecuzione di scripts/importa_date.py
+    ├── eliminabili.tsv          # foto segnate eliminabili nella pagina /senza-data
+    └── importazione_eliminabili_*.tsv # report di ogni esecuzione di scripts/importa_eliminabili.py
 ```
 
 ## Server web
@@ -657,6 +660,22 @@ scripts/importa_date.py --dry-run
 scripts/importa_date.py
 ```
 
+## Foto eliminabili: `scripts/importa_eliminabili.py`
+
+Nella stessa pagina `/senza-data` si possono segnare le foto da buttare (casella
+"eliminabile" sotto ogni foto, o tutta la cartella). Come per le date, la pagina scrive solo
+il file `out/eliminabili.tsv` (colonne `dir`, `file`, `eliminabile`, `segnata_il`); lo script
+porta il segno nel DB in `files.eliminabile = 1` (colonna creata se manca). Una riga con
+`eliminabile` = `0`, scritta a mano nel TSV, toglie il segno. Lo script non sposta né cancella
+file. Dopo l'importazione le foto segnate escono dalla pagina. Si può rilanciare.
+
+```bash
+scripts/importa_eliminabili.py --dry-run
+scripts/importa_eliminabili.py
+```
+
+Per vederle: `SELECT dir, file FROM files WHERE eliminabile = 1 AND cestino IS NULL;`
+
 ## Diagramma E-R
 
 Le tabelle `files` e `test` non hanno chiavi primarie né chiavi esterne.
@@ -724,6 +743,7 @@ erDiagram
 | `duplicato_migliore` | INTEGER | 1 = copia migliore del gruppo (risoluzione più alta), 0 = copia peggiore, NULL = fuori dai gruppi |
 | `duplicato_video` | TEXT | Come `duplicato_contenuto`, per i video (vedi `scripts/trova_video_simili.py`): percorso `dir/file` della copia migliore del gruppo. NULL = nessuna copia trovata |
 | `data_manuale` | TEXT | Data inserita a mano nella pagina `/senza-data` e importata con `scripts/importa_date.py` (`1975`, `1975-06`, `1975-06-21`, `1975-06-21 14:30`). NULL = data letta dal file o assente |
+| `eliminabile` | INTEGER | 1 = foto segnata da buttare nella pagina `/senza-data` e importata con `scripts/importa_eliminabili.py`. NULL = non segnata |
 | `duplicato_video_migliore` | INTEGER | 1 = copia migliore del gruppo di video, 0 = copia peggiore, NULL = fuori dai gruppi |
 
 Chiave naturale: (`dir`, `file`). `md5sum` identifica il contenuto e permette di

@@ -30,6 +30,8 @@ public final class App {
         LOG.info("Immagini lette da {}", immagini.radice());
         DateManuali date = new DateManuali(cfg.dateTsv());
         LOG.info("Date inserite a mano salvate in {} ({} finora)", date.file(), date.quante());
+        RegistroTsv eliminabili = new RegistroTsv(cfg.eliminabiliTsv(), "eliminabile", "segnata_il");
+        LOG.info("Foto eliminabili salvate in {} ({} finora)", eliminabili.file(), eliminabili.quante("1"));
 
         // Verifica subito che il DB sia raggiungibile, invece di scoprirlo alla prima richiesta
         try {
@@ -107,7 +109,7 @@ public final class App {
                 int pagina = (int) Math.min(numeroPagina(ctx), ultima);
                 List<FotoRepository.FileRow> files = tot == 0 ? List.of()
                         : repo.senzaDataFiles(cartella, FOTO_PER_PAGINA, (pagina - 1) * FOTO_PER_PAGINA);
-                ctx.html(SenzaDataPage.render(cartelle, cartella, files, tot, pagina, FOTO_PER_PAGINA, date));
+                ctx.html(SenzaDataPage.render(cartelle, cartella, files, tot, pagina, FOTO_PER_PAGINA, date, eliminabili));
             });
 
             // Una foto: d, f, data (vuota = cancella). Risponde con la data normalizzata.
@@ -152,6 +154,36 @@ public final class App {
                 }
                 if (!scelte.isEmpty()) date.salva(scelte, data);
                 ctx.result(scelte.size() + "\t" + data);
+            });
+
+            // Foto eliminabili: d, f, eliminabile=1 per segnarla, 0 per togliere il segno.
+            // Come le date vanno solo nel TSV; nel DB con scripts/importa_eliminabili.py.
+            config.routes.post("/senza-data/eliminabile", ctx -> {
+                if (!stessaOrigine(ctx)) return;
+                String d = ctx.formParam("d"), f = ctx.formParam("f");
+                if (d == null || f == null || !repo.senzaData(d, f)) {
+                    ctx.status(404).result("Foto non trovata o con una data già nel DB");
+                    return;
+                }
+                String valore = "1".equals(ctx.formParam("eliminabile")) ? "1" : "";
+                eliminabili.salva(List.<String[]>of(new String[] {d, f}), valore);
+                ctx.result(valore.isEmpty() ? "0" : "1");
+            });
+
+            // Tutta una cartella eliminabile: d. Risponde con il numero di foto segnate.
+            config.routes.post("/senza-data/eliminabile-cartella", ctx -> {
+                if (!stessaOrigine(ctx)) return;
+                String d = ctx.formParam("d");
+                if (d == null) {
+                    ctx.status(400).result("Manca la cartella");
+                    return;
+                }
+                List<String[]> scelte = new java.util.ArrayList<>();
+                for (FotoRepository.FileRow r : repo.senzaDataFiles(d, Integer.MAX_VALUE, 0)) {
+                    scelte.add(new String[] {r.dir(), r.file()});
+                }
+                if (!scelte.isEmpty()) eliminabili.salva(scelte, "1");
+                ctx.result(String.valueOf(scelte.size()));
             });
 
             // Video: il file così com'è, con le richieste Range (il browser legge solo l'inizio per

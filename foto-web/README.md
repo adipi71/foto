@@ -11,8 +11,8 @@ dall'archivio `../foto/`.
   link simbolico, come `foto -> ~/Immagini/foto`).
 
 Se il DB o la cartella delle foto mancano, il server non parte e dice quale dei due manca.
-La pagina **non scrive file**, con una sola eccezione: le date inserite in `/senza-data`
-vanno nel file TSV `date.tsv` (vedi sotto). Apre il DB in sola lettura e crea le miniature in
+La pagina **non scrive file**, con una sola eccezione: le date e le foto eliminabili
+inserite in `/senza-data` vanno nei file TSV `date.tsv` ed `eliminabili.tsv` (vedi sotto). Apre il DB in sola lettura e crea le miniature in
 memoria, leggendo le immagini da `foto.dir`. In `foto-web/` non finisce nessuna immagine.
 Usa Java 21+, Javalin 7 e JDBC puro (solo `PreparedStatement`, nessun ORM).
 
@@ -40,6 +40,7 @@ Poi apri <http://localhost:7070/>. Per fermare: `Ctrl+C`.
 | `page.max-results` | `100`                                 | Righe massime nei risultati di ricerca |
 | `page.top-dirs`    | `15`                                  | Righe nella tabella "Cartelle più grandi" |
 | `date.tsv`         | `/ws/adp/foto/out/date_inserite.tsv`  | File in cui `/senza-data` salva le date inserite a mano |
+| `eliminabili.tsv`  | `/ws/adp/foto/out/eliminabili.tsv`    | File in cui `/senza-data` salva le foto segnate eliminabili |
 
 Per usare un file esterno senza ricompilare:
 
@@ -77,6 +78,11 @@ mvn exec:java -Dapp.config=/percorso/application.properties
   tutte. Le date vanno solo nel file `date.tsv` (colonne `dir`, `file`, `data`,
   `inserita_il`), mai nel DB: per portarle nel DB si usa `scripts/importa_date.py`, dopo
   il quale le foto escono dalla pagina.
+  Sotto ogni foto c'è anche la casella **eliminabile**, e in cima il pulsante "Segna tutta la
+  cartella eliminabile": le foto segnate sono bordate di rosso e vanno nel file
+  `eliminabili.tsv` (colonne `dir`, `file`, `eliminabile`, `segnata_il`; togliendo il segno
+  la riga sparisce). Nel DB entrano con `scripts/importa_eliminabili.py`
+  (`files.eliminabile = 1`), dopo il quale escono dalla pagina.
 
 ### Immagini
 
@@ -88,8 +94,10 @@ mvn exec:java -Dapp.config=/percorso/application.properties
 | `/video?d=<dir>&f=<file>` | un video, invariato, con le richieste Range (per anteprima e riproduzione) |
 | `POST /senza-data/salva` | `d`, `f`, `data`: salva la data di una foto nel TSV; risponde con la data normalizzata |
 | `POST /senza-data/cartella` | `d`, `data`, `tutte`: la stessa data a tutte le foto senza data della cartella |
+| `POST /senza-data/eliminabile` | `d`, `f`, `eliminabile` (1/0): segna o toglie il segno di una foto; risponde 1 o 0 |
+| `POST /senza-data/eliminabile-cartella` | `d`: segna eliminabili tutte le foto senza data della cartella; risponde quante |
 
-Le due `POST` accettano solo richieste dalla pagina stessa (intestazione `Origin` uguale
+Le `POST` accettano solo richieste dalla pagina stessa (intestazione `Origin` uguale
 all'indirizzo del server) e solo per immagini presenti senza data nel DB.
 
 `d` e `f` sono le colonne `dir` e `file` del DB. Vengono servite solo immagini presenti
@@ -110,6 +118,7 @@ src/main/java/it/foto/web/
 ├── HomePage.java       # HTML della pagina principale e stile comune (con escape dell'output)
 ├── DuplicatiPage.java  # HTML della pagina /duplicati (foto e video)
 ├── SenzaDataPage.java  # HTML della pagina /senza-data
-├── DateManuali.java    # date inserite a mano: lettura/scrittura del TSV e controllo del formato
+├── DateManuali.java    # date inserite a mano: controllo del formato, salvate con RegistroTsv
+├── RegistroTsv.java    # file TSV dir/file/valore scritti da /senza-data (date, eliminabili)
 └── Immagini.java       # lettura da foto.dir e miniature in memoria (EXIF, sicurezza percorsi)
 ```

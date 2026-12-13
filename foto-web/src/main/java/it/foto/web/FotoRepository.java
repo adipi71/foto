@@ -199,9 +199,10 @@ public final class FotoRepository {
         return sql.replace("{K}", t.chiave).replace("{M}", t.migliore);
     }
 
-    // Immagini presenti senza data (date_str vuota), per la pagina /senza-data
+    // Immagini presenti senza data (date_str vuota), per la pagina /senza-data. {EL} esclude le
+    // foto già segnate eliminabili nel DB (scripts/importa_eliminabili.py), se la colonna c'è.
     private static final String FILTRO_SENZA_DATA =
-            "cestino IS NULL AND COALESCE(date_str, '') = '' AND " + FILTRO_IMMAGINI;
+            "cestino IS NULL AND COALESCE(date_str, '') = '' AND " + FILTRO_IMMAGINI + "{EL}";
 
     private static final String SQL_SENZA_DATA_CARTELLE = """
             SELECT dir, COUNT(*), COALESCE(SUM(CAST(size AS INTEGER)), 0)
@@ -309,15 +310,23 @@ public final class FotoRepository {
         }
     }
 
+    private String sqlSenzaData(Connection c, String sql) throws SQLException {
+        return sql.replace("{EL}", haColonna(c, "files", "eliminabile") ? " AND eliminabile IS NULL" : "");
+    }
+
     /** Cartelle con immagini senza data, in ordine alfabetico (label = dir). */
     public List<Group> senzaDataCartelle() throws SQLException {
-        return groups(SQL_SENZA_DATA_CARTELLE, ps -> { });
+        String sql;
+        try (Connection c = db.connect()) {
+            sql = sqlSenzaData(c, SQL_SENZA_DATA_CARTELLE);
+        }
+        return groups(sql, ps -> { });
     }
 
     /** Immagini senza data di una cartella, per nome. */
     public List<FileRow> senzaDataFiles(String dir, int limit, int offset) throws SQLException {
         List<FileRow> out = new ArrayList<>();
-        try (Connection c = db.connect(); PreparedStatement ps = c.prepareStatement(SQL_SENZA_DATA_FILES)) {
+        try (Connection c = db.connect(); PreparedStatement ps = c.prepareStatement(sqlSenzaData(c, SQL_SENZA_DATA_FILES))) {
             ps.setString(1, dir);
             ps.setInt(2, limit);
             ps.setInt(3, offset);
@@ -326,9 +335,9 @@ public final class FotoRepository {
         return out;
     }
 
-    /** True se il file è un'immagine presente e senza data: solo a queste si può dare una data. */
+    /** True se il file è un'immagine presente e senza data: solo a queste si può dare una data o segnarle eliminabili. */
     public boolean senzaData(String dir, String file) throws SQLException {
-        try (Connection c = db.connect(); PreparedStatement ps = c.prepareStatement(SQL_SENZA_DATA_UNA)) {
+        try (Connection c = db.connect(); PreparedStatement ps = c.prepareStatement(sqlSenzaData(c, SQL_SENZA_DATA_UNA))) {
             ps.setString(1, dir);
             ps.setString(2, file);
             try (ResultSet rs = ps.executeQuery()) {
