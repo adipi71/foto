@@ -1,0 +1,19 @@
+# archivio e report
+/foto
+/out/
+/visi/
+
+# database SQLite (e relativi backup)
+*.sqlite
+*.sqlite.*
+*.sqlite-journal
+*.sqlite-wal
+*.sqlite-shm
+
+# ambiente Python
+.venv/
+__pycache__/
+*.pyc
+
+# build Maven
+foto-web/target/

@@ -1,0 +1,11 @@
+# Dipendenze di scripts/analizza_immagini.py e scripts/analizza_visi.py (solo CPU).
+# Installazione (vedi README.md, sezione "Analisi del contenuto delle immagini"):
+#   python3 -m venv --without-pip scripts/.venv
+#   pip3 --python scripts/.venv/bin/python install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+#   pip3 --python scripts/.venv/bin/python install -r scripts/requirements-analisi.txt
+open_clip_torch
+pillow
+pillow-heif
+# scripts/analizza_visi.py
+opencv-python-headless
+scikit-learn
