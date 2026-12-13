@@ -14,6 +14,7 @@ import java.util.Properties;
 public record AppConfig(
         String dbUrl,
         boolean dbReadOnly,
+        String fotoDir,
         String serverHost,
         int serverPort,
         int maxResults,
@@ -35,6 +36,7 @@ public record AppConfig(
         return new AppConfig(
                 required(p, "db.url"),
                 Boolean.parseBoolean(p.getProperty("db.readonly", "true")),
+                required(p, "foto.dir"),
                 p.getProperty("server.host", "localhost"),
                 Integer.parseInt(p.getProperty("server.port", "7070")),
                 Integer.parseInt(p.getProperty("page.max-results", "100")),

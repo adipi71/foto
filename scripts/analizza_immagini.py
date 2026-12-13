@@ -136,7 +136,7 @@ CLASSE_DB = {"documento": "documento", "panorama": "panorama", "screenshot": "al
 
 def parse_args():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--db", default=os.path.join(PROGETTO, "foto.sqlite"), help="DB (default: %(default)s)")
+    p.add_argument("--db", default=os.path.join(PROGETTO, "db", "foto.sqlite"), help="DB (default: %(default)s)")
     p.add_argument("--foto", default=os.path.join(PROGETTO, "foto"), help="cartella delle foto (default: %(default)s)")
     p.add_argument("--out", default=os.path.join(PROGETTO, "out"), help="cartella del report (default: %(default)s)")
     p.add_argument("--limite", type=int, default=0, help="analizza al massimo N immagini (0 = tutte)")
@@ -238,6 +238,8 @@ def main():
     a = parse_args()
     if not os.path.isdir(a.foto):
         sys.exit(f"Cartella non trovata: {a.foto}")
+    if not os.path.isfile(a.db):
+        sys.exit(f"DB non trovato: {a.db} (il DB sta in db/foto.sqlite, vedi README)")
 
     con = sqlite3.connect(a.db)
     colonne = {r[1] for r in con.execute("PRAGMA table_info(files)")}

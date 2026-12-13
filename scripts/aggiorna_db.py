@@ -49,7 +49,7 @@ SOGLIA_ELIMINAZIONI = 0.10
 
 def parse_args():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--db", default=os.path.join(PROGETTO, "foto.sqlite"), help="percorso del DB (default: %(default)s)")
+    p.add_argument("--db", default=os.path.join(PROGETTO, "db", "foto.sqlite"), help="percorso del DB (default: %(default)s)")
     p.add_argument("--foto", default=os.path.join(PROGETTO, "foto"), help="cartella da scansionare (default: %(default)s)")
     p.add_argument("--out", default=os.path.join(PROGETTO, "out"), help="cartella del report (default: %(default)s)")
     p.add_argument("--dry-run", action="store_true", help="mostra le differenze senza modificare il DB")
@@ -128,7 +128,7 @@ def main():
     if not os.path.isdir(a.foto):
         sys.exit(f"Cartella non trovata: {a.foto}")
     if not os.path.isfile(a.db):
-        sys.exit(f"DB non trovato: {a.db}")
+        sys.exit(f"DB non trovato: {a.db} (il DB sta in db/foto.sqlite, vedi README)")
 
     print(f"Scansione di {os.path.realpath(a.foto)} ...", flush=True)
     disco = scansiona(a.foto)

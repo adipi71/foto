@@ -93,7 +93,7 @@ CREATE TABLE IF NOT EXISTS impronte (
 
 def parse_args():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--db", default=os.path.join(PROGETTO, "foto.sqlite"), help="DB (default: %(default)s)")
+    p.add_argument("--db", default=os.path.join(PROGETTO, "db", "foto.sqlite"), help="DB (default: %(default)s)")
     p.add_argument("--foto", default=os.path.join(PROGETTO, "foto"), help="cartella delle foto (default: %(default)s)")
     p.add_argument("--out", default=os.path.join(PROGETTO, "out"), help="cartella del report (default: %(default)s)")
     p.add_argument("--contenuto", default="",
@@ -237,6 +237,8 @@ def main():
     a = parse_args()
     if not os.path.isdir(a.foto):
         sys.exit(f"Cartella non trovata: {a.foto}")
+    if not os.path.isfile(a.db):
+        sys.exit(f"DB non trovato: {a.db} (il DB sta in db/foto.sqlite, vedi README)")
     if not a.no_backup:
         backup = f"{a.db}.bak-{datetime.now():%Y%m%d_%H%M%S}"
         shutil.copy2(a.db, backup)

@@ -1,19 +1,45 @@
 # foto
 
 Catalogo dei file multimediali (foto, video, documenti, audio) presenti in `foto/`,
-memorizzato nel database SQLite `foto.sqlite`.
+memorizzato nel database SQLite `db/foto.sqlite`.
+
+## Prerequisiti
+
+Script e pagina web lavorano su due cartelle, che **non sono nel repository git**
+(sono in `.gitignore`) e vanno preparate a mano:
+
+| Cosa | Percorso | Usato da | Per cambiarlo |
+|---|---|---|---|
+| **Database** | `db/foto.sqlite` (nel progetto: `/ws/adp/foto/db/foto.sqlite`) | tutti gli script, `foto-web` | script: `--db PERCORSO`; web: `db.url` in `foto-web/src/main/resources/application.properties` |
+| **Archivio delle foto** | `foto/` (nel progetto: link simbolico a `~/Immagini/foto`) | tutti gli script, `foto-web` (immagini e miniature) | script: `--foto PERCORSO`; web: `foto.dir` nello stesso file |
+
+- La cartella `db/` contiene il DB e i suoi backup (`foto.sqlite.bak-<data_ora>`),
+  che ogni script crea accanto al DB prima di modificarlo.
+- `foto/` può essere un link simbolico. Se manca o il disco non è montato, gli script
+  si fermano con un messaggio; se manca il DB, gli script si fermano con
+  "DB non trovato" invece di crearne uno vuoto.
+- Su un'altra macchina:
+  ```bash
+  mkdir -p db && cp /percorso/foto.sqlite db/
+  ln -s /percorso/archivio/foto foto
+  ```
+- **Script:** Python 3. `aggiorna_db.py` non richiede altro (Pillow facoltativo). Gli
+  script di analisi usano l'ambiente `scripts/.venv` (vedi "Installazione" più sotto).
+- **Pagina web:** Java 21 o successivo. Maven non serve, perché c'è il wrapper `./mvnw`.
+  La pagina apre il DB in sola lettura e legge le immagini da `foto.dir` senza mai
+  scrivere file: le miniature sono create in memoria.
 
 ## Struttura del progetto
 
 ```
 .
 ├── README.md      # questo file (con diagramma E-R)
-├── schema.sql     # DDL estratto da foto.sqlite
-├── foto.sqlite    # database
-├── foto -> ~/Immagini/foto   # archivio sorgente (link simbolico)
+├── schema.sql     # DDL estratto da db/foto.sqlite
+├── db/            # database: foto.sqlite e i suoi backup foto.sqlite.bak-* (non in git)
+├── foto -> ~/Immagini/foto   # archivio sorgente (link simbolico, non in git)
 ├── foto-web/      # pagina web di consultazione (Java, Javalin, JDBC) — vedi foto-web/README.md
 ├── scripts/
-│   ├── aggiorna_db.py           # allinea foto.sqlite al contenuto di foto/
+│   ├── aggiorna_db.py           # allinea db/foto.sqlite al contenuto di foto/
 │   ├── analizza_immagini.py     # classifica le immagini: una/più persone, documento, panorama, altro
 │   ├── analizza_visi.py         # estrae i visi dalle foto con persone e li raggruppa
 │   ├── trova_simili.py          # trova la stessa immagine in file diversi (altra risoluzione, ricompressa)
@@ -37,7 +63,8 @@ memorizzato nel database SQLite `foto.sqlite`.
 ## Server web
 
 La pagina di consultazione del catalogo è nel progetto Maven `foto-web/`
-(Java 21+, Javalin, JDBC). Apre `foto.sqlite` in sola lettura.
+(Java 21+, Javalin, JDBC). Apre `db/foto.sqlite` in sola lettura e mostra le immagini
+leggendole da `foto/`, con le miniature create in memoria.
 
 ### Avvio
 
@@ -150,13 +177,13 @@ Basta ricaricare la pagina per vedere i nuovi conteggi.
 
 ### Backup
 
-Ogni script che modifica il DB ne salva prima una copia, `foto.sqlite.bak-<data_ora>`.
+Ogni script che modifica il DB ne salva prima una copia, `db/foto.sqlite.bak-<data_ora>`.
 Una procedura completa crea quindi tre copie: oggi il DB occupa circa 6 MB, e dopo
 l'estrazione dei visi arriverà a qualche decina di MB. Quando i risultati sono
 controllati, le copie più vecchie si possono cancellare:
 
 ```bash
-ls -lt foto.sqlite.bak-*   # dalla più recente
+ls -lt db/foto.sqlite.bak-*   # dalla più recente
 ```
 
 ## Aggiornare il DB: `scripts/aggiorna_db.py`
@@ -195,7 +222,7 @@ Da inserire:   5
 Da aggiornare: 3
 Da eliminare:  2
 Report: /ws/adp/foto/out/aggiornamento_20261212_231510.tsv
-Backup: /ws/adp/foto/foto.sqlite.bak-20261212_231510
+Backup: /ws/adp/foto/db/foto.sqlite.bak-20261212_231510
 
 DB aggiornato. Record totali: 44004
 ```
@@ -208,7 +235,7 @@ DB aggiornato. Record totali: 44004
 | `--verifica-md5` | Ricalcola l'md5 di **tutti** i file, non solo di quelli con dimensione cambiata. Legge ~540 GiB: molto lento |
 | `--forza` | Procede anche se manca più del 10% dei file (vedi sotto) |
 | `--no-backup` | Non fa la copia del DB prima di modificarlo |
-| `--db PERCORSO` | DB da aggiornare (default `foto.sqlite` del progetto) |
+| `--db PERCORSO` | DB da aggiornare (default `db/foto.sqlite` del progetto) |
 | `--foto PERCORSO` | Cartella da scansionare (default `foto/` del progetto) |
 | `--out PERCORSO` | Cartella del report (default `out/`) |
 
@@ -216,7 +243,7 @@ DB aggiornato. Record totali: 44004
 
 ### Protezioni
 
-- **Backup:** prima di ogni modifica copia il DB in `foto.sqlite.bak-<data_ora>`.
+- **Backup:** prima di ogni modifica copia il DB in `db/foto.sqlite.bak-<data_ora>`.
 - **Transazione unica:** inserimenti, aggiornamenti ed eliminazioni vengono applicati
   tutti insieme; se qualcosa va storto il DB resta com'era.
 - **Cartella non montata:** se risulta mancare più del 10% dei file, lo script si ferma
@@ -417,7 +444,7 @@ scripts/.venv/bin/python scripts/analizza_visi.py --solo-raggruppa --soglia 0.5
   spostate nel cestino o non più classificate con persone.
 - **Gruppi:** vengono rifatti ogni volta su tutti i visi, quindi **i numeri dei gruppi
   possono cambiare** tra un'esecuzione e l'altra.
-- **Backup:** prima di modificare il DB lo copia in `foto.sqlite.bak-<data_ora>`.
+- **Backup:** prima di modificare il DB lo copia in `db/foto.sqlite.bak-<data_ora>`.
 
 | Opzione | Significato |
 |---|---|
@@ -488,6 +515,9 @@ Non serve nessun modello: usa solo Pillow, NumPy e OpenCV del `.venv`.
 
 Scrive in `files` le colonne `duplicato_contenuto` e `duplicato_migliore` (vedi il
 dizionario dati) e il report `out/simili_<data_ora>.tsv`. Non sposta né cancella file.
+
+I gruppi si vedono con le miniature nella pagina web, alla voce **Copie di contenuto**
+(<http://localhost:7070/duplicati>), con filtro per cartella.
 
 ### Uso
 

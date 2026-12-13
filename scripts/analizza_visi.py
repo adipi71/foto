@@ -116,7 +116,7 @@ CREATE INDEX IF NOT EXISTS visi_gruppo ON visi(gruppo);
 
 def parse_args():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--db", default=os.path.join(PROGETTO, "foto.sqlite"), help="DB (default: %(default)s)")
+    p.add_argument("--db", default=os.path.join(PROGETTO, "db", "foto.sqlite"), help="DB (default: %(default)s)")
     p.add_argument("--foto", default=os.path.join(PROGETTO, "foto"), help="cartella delle foto (default: %(default)s)")
     p.add_argument("--miniature", default=os.path.join(PROGETTO, "visi"),
                    help="cartella delle miniature (default: %(default)s)")
@@ -300,6 +300,8 @@ def main():
             sys.exit(f"Modello mancante: {m} (vedi README, sezione visi)")
     if not os.path.isdir(a.foto):
         sys.exit(f"Cartella non trovata: {a.foto}")
+    if not os.path.isfile(a.db):
+        sys.exit(f"DB non trovato: {a.db} (il DB sta in db/foto.sqlite, vedi README)")
 
     if not a.no_backup:
         backup = f"{a.db}.bak-{datetime.now():%Y%m%d_%H%M%S}"

@@ -24,6 +24,15 @@ public final class FotoRepository {
                           String dateStr, String md5, String duplicatoDi, String cestino,
                           String contenuto) {}
 
+    /** Riepilogo delle copie di contenuto (colonne duplicato_contenuto/duplicato_migliore). */
+    public record DupSummary(boolean disponibile, long gruppi, long copie, long bytesCopie) {}
+
+    /** Un'immagine di un gruppo di copie. larghezza/altezza 0 se non note (tabella impronte assente). */
+    public record DupFile(String dir, String file, long bytes, String dateStr, String contenuto,
+                          int larghezza, int altezza, boolean migliore) {}
+
+    public record DupGroup(String chiave, List<DupFile> files) {}
+
     /** Valori di files.contenuto scritti da scripts/analizza_immagini.py, nell'ordine di visualizzazione. */
     public static final List<String> CONTENUTI =
             List.of("una_persona", "piu_persone", "documento", "panorama", "altro", "errore");
@@ -119,6 +128,47 @@ public final class FotoRepository {
             LIMIT ?
             """;
 
+    // Copie di contenuto: scritte da scripts/trova_simili.py. Solo file ancora presenti.
+    // Il filtro (?2) vale per i gruppi con almeno un'immagine in una cartella che contiene il testo.
+    private static final String SQL_DUP_SUMMARY = """
+            SELECT COUNT(DISTINCT duplicato_contenuto),
+                   SUM(duplicato_migliore = 0),
+                   COALESCE(SUM(CASE WHEN duplicato_migliore = 0 THEN CAST(size AS INTEGER) END), 0)
+            FROM files
+            WHERE cestino IS NULL AND duplicato_contenuto IS NOT NULL
+            """;
+
+    private static final String SQL_DUP_GRUPPI = """
+            SELECT duplicato_contenuto
+            FROM files
+            WHERE cestino IS NULL AND duplicato_contenuto IS NOT NULL
+            GROUP BY duplicato_contenuto
+            HAVING SUM(dir LIKE ? ESCAPE '\\') > 0
+            ORDER BY COUNT(*) DESC,
+                     SUM(CASE WHEN duplicato_migliore = 0 THEN CAST(size AS INTEGER) ELSE 0 END) DESC,
+                     duplicato_contenuto
+            LIMIT ? OFFSET ?
+            """;
+
+    private static final String SQL_DUP_CONTA = """
+            SELECT COUNT(*) FROM (
+                SELECT 1 FROM files
+                WHERE cestino IS NULL AND duplicato_contenuto IS NOT NULL
+                GROUP BY duplicato_contenuto
+                HAVING SUM(dir LIKE ? ESCAPE '\\') > 0)
+            """;
+
+    private static final String SQL_DUP_FILES = """
+            SELECT f.duplicato_contenuto, f.dir, f.file, CAST(f.size AS INTEGER), f.date_str, f.contenuto,
+                   %s, f.duplicato_migliore
+            FROM files f %s
+            WHERE f.cestino IS NULL AND f.duplicato_contenuto IN (%s)
+            ORDER BY f.duplicato_migliore DESC, f.dir, f.file
+            """;
+
+    private static final String SQL_PRESENTE =
+            "SELECT 1 FROM files WHERE dir = ? AND file = ? AND cestino IS NULL AND size <> '0' LIMIT 1";
+
     private final Database db;
 
     public FotoRepository(Database db) {
@@ -193,6 +243,97 @@ public final class FotoRepository {
             readFiles(ps, out);
         }
         return out;
+    }
+
+    /** True se il file è nel catalogo e ancora presente in foto/: solo questi possono essere mostrati. */
+    public boolean presente(String dir, String file) throws SQLException {
+        try (Connection c = db.connect(); PreparedStatement ps = c.prepareStatement(SQL_PRESENTE)) {
+            ps.setString(1, dir);
+            ps.setString(2, file);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next();
+            }
+        }
+    }
+
+    public DupSummary dupSummary() throws SQLException {
+        try (Connection c = db.connect()) {
+            if (!haColonna(c, "files", "duplicato_contenuto") || !haColonna(c, "files", "duplicato_migliore")) {
+                return new DupSummary(false, 0, 0, 0);
+            }
+            try (PreparedStatement ps = c.prepareStatement(SQL_DUP_SUMMARY); ResultSet rs = ps.executeQuery()) {
+                rs.next();
+                return new DupSummary(true, rs.getLong(1), rs.getLong(2), rs.getLong(3));
+            }
+        }
+    }
+
+    /** Numero di gruppi con almeno un'immagine in una cartella che contiene {@code cartella}. */
+    public long dupGroupCount(String cartella) throws SQLException {
+        try (Connection c = db.connect(); PreparedStatement ps = c.prepareStatement(SQL_DUP_CONTA)) {
+            ps.setString(1, "%" + escapeLike(cartella) + "%");
+            try (ResultSet rs = ps.executeQuery()) {
+                rs.next();
+                return rs.getLong(1);
+            }
+        }
+    }
+
+    /** Gruppi di copie, dai più numerosi; in ogni gruppo prima la copia migliore. */
+    public List<DupGroup> dupGroups(String cartella, int limit, int offset) throws SQLException {
+        List<String> chiavi = new ArrayList<>();
+        try (Connection c = db.connect()) {
+            try (PreparedStatement ps = c.prepareStatement(SQL_DUP_GRUPPI)) {
+                ps.setString(1, "%" + escapeLike(cartella) + "%");
+                ps.setInt(2, limit);
+                ps.setInt(3, offset);
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) chiavi.add(rs.getString(1));
+                }
+            }
+            if (chiavi.isEmpty()) return List.of();
+
+            boolean impronte = haTabella(c, "impronte");
+            String sql = SQL_DUP_FILES.formatted(
+                    impronte ? "COALESCE(i.larghezza, 0), COALESCE(i.altezza, 0)" : "0, 0",
+                    impronte ? "LEFT JOIN impronte i ON i.dir = f.dir AND i.file = f.file" : "",
+                    String.join(",", java.util.Collections.nCopies(chiavi.size(), "?")));
+            java.util.Map<String, List<DupFile>> perGruppo = new java.util.HashMap<>();
+            try (PreparedStatement ps = c.prepareStatement(sql)) {
+                for (int i = 0; i < chiavi.size(); i++) ps.setString(i + 1, chiavi.get(i));
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        perGruppo.computeIfAbsent(rs.getString(1), k -> new ArrayList<>()).add(new DupFile(
+                                rs.getString(2), rs.getString(3), rs.getLong(4), rs.getString(5), rs.getString(6),
+                                rs.getInt(7), rs.getInt(8), rs.getInt(9) == 1));
+                    }
+                }
+            }
+            List<DupGroup> out = new ArrayList<>();
+            for (String k : chiavi) out.add(new DupGroup(k, perGruppo.getOrDefault(k, List.of())));
+            return out;
+        }
+    }
+
+    private static boolean haTabella(Connection c, String nome) throws SQLException {
+        try (PreparedStatement ps = c.prepareStatement(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?")) {
+            ps.setString(1, nome);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next();
+            }
+        }
+    }
+
+    private static boolean haColonna(Connection c, String tabella, String colonna) throws SQLException {
+        // pragma_table_info accetta il nome della tabella come parametro
+        try (PreparedStatement ps = c.prepareStatement("SELECT 1 FROM pragma_table_info(?) WHERE name = ?")) {
+            ps.setString(1, tabella);
+            ps.setString(2, colonna);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next();
+            }
+        }
     }
 
     private static void readFiles(PreparedStatement ps, List<FileRow> out) throws SQLException {

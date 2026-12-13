@@ -27,54 +27,11 @@ final class HomePage {
 
     static String render(Summary s, List<Group> types, List<Group> years, List<Group> dirs,
                          List<Group> contenuti, String contenutoScelto, List<FileRow> contenutoFiles,
-                         String query, List<FileRow> results, int maxResults) {
+                         String query, List<FileRow> results, int maxResults, FotoRepository.DupSummary dup) {
         StringBuilder h = new StringBuilder(16_384);
-        h.append("""
-                <!DOCTYPE html>
-                <html lang="it">
-                <head>
-                <meta charset="utf-8">
-                <meta name="viewport" content="width=device-width, initial-scale=1">
-                <title>Catalogo foto</title>
-                <style>
-                  :root { --bg:#fafaf9; --fg:#1c1917; --muted:#78716c; --line:#e7e5e4; --card:#fff; --accent:#2563eb; --bar:#93c5fd; }
-                  @media (prefers-color-scheme: dark) {
-                    :root { --bg:#1c1917; --fg:#f5f5f4; --muted:#a8a29e; --line:#44403c; --card:#292524; --accent:#60a5fa; --bar:#1d4ed8; }
-                  }
-                  * { box-sizing: border-box; }
-                  body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.5 system-ui, sans-serif; }
-                  main { max-width:1100px; margin:0 auto; padding:24px 16px 48px; }
-                  h1 { margin:0 0 4px; font-size:1.6rem; }
-                  h2 { font-size:1.1rem; margin:32px 0 8px; }
-                  .sub { color:var(--muted); margin:0 0 20px; }
-                  .tiles { display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:12px; }
-                  .tile { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:12px 14px; }
-                  .tile .k { color:var(--muted); font-size:.85rem; }
-                  .tile .v { font-size:1.4rem; font-weight:600; font-variant-numeric:tabular-nums; }
-                  .tile .n { color:var(--muted); font-size:.85rem; }
-                  .cols { display:grid; grid-template-columns:1fr 1fr; gap:24px; }
-                  @media (max-width: 760px) { .cols { grid-template-columns:1fr; } }
-                  .wrap { overflow-x:auto; }
-                  table { width:100%; border-collapse:collapse; background:var(--card); border:1px solid var(--line); }
-                  th, td { padding:6px 10px; border-bottom:1px solid var(--line); text-align:left; vertical-align:top; }
-                  th { font-size:.8rem; color:var(--muted); font-weight:600; }
-                  td.num, th.num { text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; }
-                  td.bar { width:30%; }
-                  .bar span { display:block; height:10px; background:var(--bar); border-radius:2px; }
-                  .path { word-break:break-all; }
-                  .tag { font-size:.75rem; padding:1px 6px; border-radius:4px; border:1px solid var(--line); color:var(--muted); white-space:nowrap; }
-                  form { display:flex; gap:8px; margin:8px 0 12px; }
-                  input[type=search] { flex:1; padding:8px 10px; font:inherit; border:1px solid var(--line); border-radius:6px; background:var(--card); color:var(--fg); }
-                  button { padding:8px 14px; font:inherit; border:0; border-radius:6px; background:var(--accent); color:#fff; cursor:pointer; }
-                  .muted { color:var(--muted); }
-                  a { color:var(--accent); }
-                  tr.sel td { background:color-mix(in srgb, var(--accent) 12%, transparent); font-weight:600; }
-                </style>
-                </head>
-                <body><main>
-                <h1>Catalogo foto</h1>
-                <p class="sub">Dati letti da <code>foto.sqlite</code>. Le statistiche per tipo, anno e cartella contano solo i file ancora presenti in <code>foto/</code>.</p>
-                """);
+        apri(h, "Catalogo foto", "home");
+        h.append("<h1>Catalogo foto</h1><p class=\"sub\">Dati letti da <code>foto.sqlite</code>. ")
+         .append("Le statistiche per tipo, anno e cartella contano solo i file ancora presenti in <code>foto/</code>.</p>");
 
         // --- Riquadri riassuntivi ---
         h.append("<div class=\"tiles\">");
@@ -86,6 +43,11 @@ final class HomePage {
         tile(h, "File vuoti nel cestino", num(s.emptyFiles()), "0 byte");
         tile(h, "Senza data", num(s.noDateFiles()), "tra i file presenti");
         tile(h, "Record nel DB", num(s.totalFiles()), bytes(s.totalBytes()) + " in totale");
+        if (dup.disponibile()) {
+            h.append("<a class=\"tile\" href=\"/duplicati\"><div class=\"k\">Copie di contenuto</div><div class=\"v\">")
+             .append(num(dup.copie())).append("</div><div class=\"n\">").append(esc(num(dup.gruppi()) + " gruppi, "
+                     + bytes(dup.bytesCopie()) + " · vedi le immagini")).append("</div></a>");
+        }
         h.append("</div>");
 
         // --- Ricerca ---
@@ -150,6 +112,68 @@ final class HomePage {
 
         h.append("</main></body></html>");
         return h.toString();
+    }
+
+    private static final String STILE = """
+                  :root { --bg:#fafaf9; --fg:#1c1917; --muted:#78716c; --line:#e7e5e4; --card:#fff; --accent:#2563eb; --bar:#93c5fd; --ok:#15803d; }
+                  @media (prefers-color-scheme: dark) {
+                    :root { --bg:#1c1917; --fg:#f5f5f4; --muted:#a8a29e; --line:#44403c; --card:#292524; --accent:#60a5fa; --bar:#1d4ed8; --ok:#22c55e; }
+                  }
+                  * { box-sizing: border-box; }
+                  body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.5 system-ui, sans-serif; }
+                  main { max-width:1100px; margin:0 auto; padding:24px 16px 48px; }
+                  h1 { margin:0 0 4px; font-size:1.6rem; }
+                  h2 { font-size:1.1rem; margin:32px 0 8px; }
+                  .sub { color:var(--muted); margin:0 0 20px; }
+                  .tiles { display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:12px; }
+                  .tile { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:12px 14px; }
+                  .tile .k { color:var(--muted); font-size:.85rem; }
+                  .tile .v { font-size:1.4rem; font-weight:600; font-variant-numeric:tabular-nums; }
+                  .tile .n { color:var(--muted); font-size:.85rem; }
+                  .cols { display:grid; grid-template-columns:1fr 1fr; gap:24px; }
+                  @media (max-width: 760px) { .cols { grid-template-columns:1fr; } }
+                  .wrap { overflow-x:auto; }
+                  table { width:100%; border-collapse:collapse; background:var(--card); border:1px solid var(--line); }
+                  th, td { padding:6px 10px; border-bottom:1px solid var(--line); text-align:left; vertical-align:top; }
+                  th { font-size:.8rem; color:var(--muted); font-weight:600; }
+                  td.num, th.num { text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; }
+                  td.bar { width:30%; }
+                  .bar span { display:block; height:10px; background:var(--bar); border-radius:2px; }
+                  .path { word-break:break-all; }
+                  .tag { font-size:.75rem; padding:1px 6px; border-radius:4px; border:1px solid var(--line); color:var(--muted); white-space:nowrap; }
+                  form { display:flex; gap:8px; margin:8px 0 12px; }
+                  input[type=search] { flex:1; padding:8px 10px; font:inherit; border:1px solid var(--line); border-radius:6px; background:var(--card); color:var(--fg); }
+                  button { padding:8px 14px; font:inherit; border:0; border-radius:6px; background:var(--accent); color:#fff; cursor:pointer; }
+                  .muted { color:var(--muted); }
+                  a { color:var(--accent); }
+                  tr.sel td { background:color-mix(in srgb, var(--accent) 12%, transparent); font-weight:600; }
+                  nav { display:flex; gap:16px; margin:0 0 16px; font-size:.95rem; }
+                  nav a { text-decoration:none; }
+                  nav a.att { font-weight:600; color:var(--fg); }
+                  a.tile { display:block; text-decoration:none; color:inherit; }
+                  a.tile:hover { border-color:var(--accent); }
+                  .gruppi { display:grid; gap:16px; }
+                  .gruppo { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:12px; }
+                  .gruppo h3 { margin:0 0 8px; font-size:.9rem; font-weight:600; color:var(--muted); }
+                  .copie { display:grid; grid-template-columns:repeat(auto-fill, minmax(190px, 1fr)); gap:12px; }
+                  .copia { border:1px solid var(--line); border-radius:6px; padding:6px; font-size:.8rem; }
+                  .copia.top { border:2px solid var(--ok); }
+                  .copia img { display:block; width:100%; height:170px; object-fit:contain; background:var(--line); border-radius:4px; }
+                  .copia .path { margin-top:4px; }
+                  .copia .meta { color:var(--muted); }
+                  .badge { display:inline-block; font-size:.72rem; font-weight:600; padding:1px 6px; border-radius:4px; background:var(--ok); color:#fff; }
+                  .badge.giu { background:transparent; color:var(--muted); border:1px solid var(--line); }
+                  .pagine { display:flex; gap:12px; align-items:center; margin:16px 0; }
+                """;
+
+    /** Apre il documento HTML con stile condiviso e menu; {@code attiva} = "home" o "duplicati". */
+    static void apri(StringBuilder h, String titolo, String attiva) {
+        h.append("<!DOCTYPE html><html lang=\"it\"><head><meta charset=\"utf-8\">")
+         .append("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">")
+         .append("<title>").append(esc(titolo)).append("</title><style>").append(STILE).append("</style></head><body><main>")
+         .append("<nav><a href=\"/\"").append("home".equals(attiva) ? " class=\"att\"" : "").append(">Catalogo</a>")
+         .append("<a href=\"/duplicati\"").append("duplicati".equals(attiva) ? " class=\"att\"" : "")
+         .append(">Copie di contenuto</a></nav>");
     }
 
     private static void tile(StringBuilder h, String k, String v, String n) {

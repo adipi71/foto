@@ -4,6 +4,7 @@
 /visi/
 
 # database SQLite (e relativi backup)
+/db/
 *.sqlite
 *.sqlite.*
 *.sqlite-journal
